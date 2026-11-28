@@ -1,0 +1,17 @@
+# Python environment and generated files
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local Spyder project settings
+.spyproject/
+
+# Local configuration and databases
+settings.py
+settings.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Course materials
+info/
