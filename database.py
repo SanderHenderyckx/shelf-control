@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
+"""Database schema and data access for Shelf Control."""
 
 import sqlite3
+from dataclasses import dataclass
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS project (
@@ -51,17 +53,94 @@ CREATE TABLE IF NOT EXISTS stock_movement (
 
 """
 
+@dataclass
+class Material:
+    """A material type tracked in stock."""
+
+    id: int
+    name: str
+    unit: str
+    description: str | None = None
+    
+class MaterialNotFoundError(Exception):
+    """Raised when a requested material does not exist."""
+    pass
+
 class Database:
     def __init__(self, connection):
         self._connection = connection
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._connection.executescript(SCHEMA)
 
+    def add_material(self, name, unit, description=None):
+        """Add a material and return it as a Material object."""
+        with self._connection:
+            cursor = self._connection.execute(
+                """
+                INSERT INTO material (name, unit, description)
+                VALUES (?, ?, ?)
+                """,
+                (name, unit, description)
+            )
+
+        return Material(cursor.lastrowid, name, unit, description)
+    
+    def get_material(self, material_id):
+        """Return a material by id or raise MaterialNotFoundError."""
+        cursor = self._connection.execute(
+            """
+            SELECT id, name, unit, description
+            FROM material
+            WHERE id = ?
+            """,
+            (material_id,)
+        )
+        row = cursor.fetchone()
+    
+        if row is None:
+            raise MaterialNotFoundError(
+                f"Material {material_id} does not exist."
+            )
+    
+        return Material(*row)
+    
+    def add_stock_entry(self, material_id, quantity, total_price=None):
+        """Add stock for an existing material and return the entry id."""
+        self.get_material(material_id)
+
+        with self._connection:
+            cursor = self._connection.execute(
+                """
+                INSERT INTO stock_entry (
+                    material_id, quantity, total_price
+                )
+                VALUES (?, ?, ?)
+                """,
+                (material_id, quantity, total_price)
+            )
+
+        return cursor.lastrowid
+
 if __name__ == "__main__":
     connection = sqlite3.connect(":memory:")
 
     try:
         database = Database(connection)
-        print("Database tables created successfully.")
+
+        material = database.add_material("MDF 18 mm", "m2")
+        print(database.get_material(material.id))
+        
+        entry_id = database.add_stock_entry(material.id, 3, 45)
+        print(f"Stock entry added: {entry_id}")
+
+        try:
+            database.add_stock_entry(999, 2, 10)
+        except MaterialNotFoundError as error:
+            print(error)
+
+        try:
+            database.get_material(999)
+        except MaterialNotFoundError as error:
+            print(error)
     finally:
         connection.close()
