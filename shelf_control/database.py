@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """Database schema and data access for Shelf Control."""
 
-import sqlite3
-from dataclasses import dataclass
+from shelf_control.models import Material, MaterialNotFoundError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS project (
@@ -53,21 +52,11 @@ CREATE TABLE IF NOT EXISTS stock_movement (
 
 """
 
-@dataclass
-class Material:
-    """A material type tracked in stock."""
-
-    id: int
-    name: str
-    unit: str
-    description: str | None = None
-
-class MaterialNotFoundError(Exception):
-    """Raised when a requested material does not exist."""
-    pass
-
 class Database:
+    """Store and retrieve Shelf Control data through SQLite."""
+
     def __init__(self, connection):
+        """Set up the schema using the supplied connection."""
         self._connection = connection
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._connection.executescript(SCHEMA)
@@ -137,35 +126,3 @@ class Database:
 
         return cursor.fetchall()
 
-if __name__ == "__main__":
-    connection = sqlite3.connect("shelf_control_demo.db")
-
-    try:
-        database = Database(connection)
-
-        try:
-            print("Previously stored:", database.get_material(1))
-            print("Previous stock entries:",
-              database.get_stock_entries(1))
-        except MaterialNotFoundError:
-            print("No previously stored material.")
-
-        material = database.add_material("MDF 18 mm", "m2")
-        print(database.get_material(material.id))
-
-        entry_id = database.add_stock_entry(material.id, 3, 45)
-        print(f"Stock entry added: {entry_id}")
-
-        print(database.get_stock_entries(material.id))
-
-        try:
-            database.add_stock_entry(999, 2, 10)
-        except MaterialNotFoundError as error:
-            print(error)
-
-        try:
-            database.get_material(999)
-        except MaterialNotFoundError as error:
-            print(error)
-    finally:
-        connection.close()

@@ -1,26 +1,46 @@
 # Shelf Control
 
-A Python CLI tool for tracking DIY material inventory and project costs.
+This is my Python course project. It tracks DIY materials and estimates project costs.
 
-## Planned features
+## What works now
 
-- Register material purchases and available stock.
-- Record material usage per project.
-- Track unused materials bought for planned projects.
-- Calculate project material costs.
-- Estimate small consumables separately.
-- Export reports to CSV.
+- Add a material with a name, unit and optional description.
+- Find a material by its id.
+- Materials are saved in a SQLite database between runs.
 
-## Status
+Stock entry methods are available in the database code. Stock management through the menu, project costs and CSV reports are still planned.
 
-Week 8 database foundation completed.
+## Setup (Windows CMD)
 
-Implemented:
+Open CMD in the project folder. Create a virtual environment and install the packages:
 
-- SQLite schema with four related tables.
-- Material creation and retrieval.
-- Stock entry creation and retrieval.
-- Custom exception for missing materials.
-- Demonstration of persistent storage.
+```cmd
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
-Currently, only the database demonstration is available. Run `python database.py` twice to check that data is saved between runs.
+Create your local settings file:
+
+```cmd
+copy settings.example.json settings.json
+```
+
+The `database` value in `settings.json` is the database filename. The example uses `shelf_control_demo.db`. The file is created next to `main.py` on the first run, with empty tables. An existing database is reused. You can choose a different filename to start with an empty database.
+
+`settings.json`, database files and `.venv` stay on your computer and are not included in Git.
+
+## Run
+
+From the project folder:
+
+```cmd
+.venv\Scripts\python.exe main.py
+```
+
+Or run `main.py` in Spyder with the project interpreter selected. Always start with `main.py`.
+
+Choose `2` to add a material, `1` to find one by id, or `0` to quit. Units are `piece`, `meter` and `m2`.
+
+## Tests
+
+Automated tests will be added in week 10.
