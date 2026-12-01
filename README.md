@@ -1,32 +1,37 @@
-\# Shelf Control
-
-
+# Shelf Control
 
 A Python CLI tool for tracking DIY material inventory and project costs.
 
+## Planned features
 
+- Register material purchases and available stock.
+- Record material usage per project.
+- Track unused materials bought for planned projects.
+- Calculate project material costs.
+- Estimate small consumables separately.
+- Export reports to CSV.
 
-\## Planned features
+## Status
 
+Week 8 database foundation completed.
 
+Implemented:
 
-\- Register material purchases and available stock.
+- SQLite schema with four related tables.
+- Material creation and retrieval.
+- Stock entry creation and retrieval.
+- Custom exception for missing materials.
+- Demonstration of persistent storage.
 
-\- Record material usage per project.
+Run `database.py` to execute the demonstration:
 
-\- Track unused materials bought for planned projects.
+```cmd
+python database.py
+```
 
-\- Calculate project material costs.
+In Spyder, open `database.py` and press F5.
 
-\- Estimate small consumables separately.
+The demonstration creates `shelf_control_demo.db` in the working directory.
+Each run adds sample data. The database file is excluded from Git.
 
-\- Export reports to CSV.
-
-
-
-\## Status
-
-
-
-Initial project setup. Application code is not implemented yet.
-
+The interactive menu and remaining planned features are not implemented yet.

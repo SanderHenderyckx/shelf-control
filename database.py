@@ -61,7 +61,7 @@ class Material:
     name: str
     unit: str
     description: str | None = None
-    
+
 class MaterialNotFoundError(Exception):
     """Raised when a requested material does not exist."""
     pass
@@ -84,7 +84,7 @@ class Database:
             )
 
         return Material(cursor.lastrowid, name, unit, description)
-    
+
     def get_material(self, material_id):
         """Return a material by id or raise MaterialNotFoundError."""
         cursor = self._connection.execute(
@@ -96,14 +96,14 @@ class Database:
             (material_id,)
         )
         row = cursor.fetchone()
-    
+
         if row is None:
             raise MaterialNotFoundError(
                 f"Material {material_id} does not exist."
             )
-    
+
         return Material(*row)
-    
+
     def add_stock_entry(self, material_id, quantity, total_price=None):
         """Add stock for an existing material and return the entry id."""
         self.get_material(material_id)
@@ -121,17 +121,42 @@ class Database:
 
         return cursor.lastrowid
 
+    def get_stock_entries(self, material_id):
+        """Return stock entries for an existing material."""
+        self.get_material(material_id)
+
+        cursor = self._connection.execute(
+            """
+            SELECT id, material_id, quantity, total_price
+            FROM stock_entry
+            WHERE material_id = ?
+            ORDER BY id
+            """,
+            (material_id,)
+        )
+
+        return cursor.fetchall()
+
 if __name__ == "__main__":
-    connection = sqlite3.connect(":memory:")
+    connection = sqlite3.connect("shelf_control_demo.db")
 
     try:
         database = Database(connection)
 
+        try:
+            print("Previously stored:", database.get_material(1))
+            print("Previous stock entries:",
+              database.get_stock_entries(1))
+        except MaterialNotFoundError:
+            print("No previously stored material.")
+
         material = database.add_material("MDF 18 mm", "m2")
         print(database.get_material(material.id))
-        
+
         entry_id = database.add_stock_entry(material.id, 3, 45)
         print(f"Stock entry added: {entry_id}")
+
+        print(database.get_stock_entries(material.id))
 
         try:
             database.add_stock_entry(999, 2, 10)
