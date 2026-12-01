@@ -23,15 +23,4 @@ Implemented:
 - Custom exception for missing materials.
 - Demonstration of persistent storage.
 
-Run `database.py` to execute the demonstration:
-
-```cmd
-python database.py
-```
-
-In Spyder, open `database.py` and press F5.
-
-The demonstration creates `shelf_control_demo.db` in the working directory.
-Each run adds sample data. The database file is excluded from Git.
-
-The interactive menu and remaining planned features are not implemented yet.
+Currently, only the database demonstration is available. Run `python database.py` twice to check that data is saved between runs.
