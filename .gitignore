@@ -16,5 +16,5 @@ settings.json
 # Course materials
 info/
 
-# Personal project checklist
-CHECKLIST.md
+# Pytest cache
+.pytest_cache/
