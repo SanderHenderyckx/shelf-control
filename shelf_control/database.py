@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Database schema and data access for Shelf Control."""
 
+import math
+
 from shelf_control.models import Material, MaterialNotFoundError
 
 SCHEMA = """
@@ -64,13 +66,16 @@ class Database:
     def add_material(self, name, unit, description=None):
         """Add a material and return it as a Material object."""
         with self._connection:
-            cursor = self._connection.execute(
-                """
-                INSERT INTO material (name, unit, description)
-                VALUES (?, ?, ?)
-                """,
-                (name, unit, description)
-            )
+            return self._insert_material(name, unit, description)
+
+    def _insert_material(self, name, unit, description):
+        cursor = self._connection.execute(
+            """
+            INSERT INTO material (name, unit, description)
+            VALUES (?, ?, ?)
+            """,
+            (name, unit, description)
+        )
 
         return Material(cursor.lastrowid, name, unit, description)
 
@@ -93,20 +98,42 @@ class Database:
 
         return Material(*row)
 
+    def get_materials(self):
+        """Return all materials sorted by name."""
+        cursor = self._connection.execute(
+            """
+            SELECT id, name, unit, description
+            FROM material
+            ORDER BY name, id
+            """
+        )
+
+        return [Material(*row) for row in cursor.fetchall()]
+
     def add_stock_entry(self, material_id, quantity, total_price=None):
         """Add stock for an existing material and return the entry id."""
         self.get_material(material_id)
 
         with self._connection:
-            cursor = self._connection.execute(
-                """
-                INSERT INTO stock_entry (
-                    material_id, quantity, total_price
-                )
-                VALUES (?, ?, ?)
-                """,
-                (material_id, quantity, total_price)
+            return self._insert_stock_entry(material_id, quantity, total_price)
+
+    def add_material_with_stock(self, name, unit, description, quantity, total_price=None):
+        """Save the new material and its first stock entry together."""
+        with self._connection:
+            material = self._insert_material(name, unit, description)
+            self._insert_stock_entry(material.id, quantity, total_price)
+        return material
+
+    def _insert_stock_entry(self, material_id, quantity, total_price):
+        cursor = self._connection.execute(
+            """
+            INSERT INTO stock_entry (
+                material_id, quantity, total_price
             )
+            VALUES (?, ?, ?)
+            """,
+            (material_id, quantity, total_price)
+        )
 
         return cursor.lastrowid
 
@@ -126,3 +153,145 @@ class Database:
 
         return cursor.fetchall()
 
+    def get_material_stock_summary(self, material_id):
+        """Return remaining stock, weighted purchase price and priced quantity."""
+        total_quantity = 0
+        priced_quantity = 0
+        total_known_price = 0
+
+        for _, _, quantity, total_price in self.get_stock_entries(material_id):
+            total_quantity += quantity
+            if total_price is not None:
+                priced_quantity += quantity
+                total_known_price += total_price
+
+        average_price = None
+        if priced_quantity > 0:
+            average_price = total_known_price / priced_quantity
+
+        outflow = self._connection.execute(
+            "SELECT COALESCE(SUM(quantity), 0) FROM stock_movement WHERE material_id = ?",
+            (material_id,)
+        ).fetchone()[0]
+        return total_quantity - outflow, average_price, priced_quantity
+
+    def get_purchase_history(self, material_id):
+        """Return the newest purchase bookings for a material."""
+        return self._connection.execute(
+            """
+            SELECT id, registered_at, quantity, total_price
+            FROM stock_entry
+            WHERE material_id = ?
+            ORDER BY registered_at DESC, id DESC
+            """,
+            (material_id,)
+        ).fetchall()
+
+    def correct_purchase(self, entry_id, quantity, total_price):
+        """Correct a booking without changing its original date."""
+        self._validate_amounts(quantity, total_price)
+        with self._connection:
+            cursor = self._connection.execute(
+                """
+                UPDATE stock_entry
+                SET quantity = ?, total_price = ?, price_is_estimated = 0
+                WHERE id = ?
+                """,
+                (quantity, total_price, entry_id)
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("This purchase no longer exists.")
+
+    @staticmethod
+    def _validate_amounts(quantity, price=None):
+        if not math.isfinite(quantity) or quantity <= 0:
+            raise ValueError("Quantity must be a finite number greater than zero.")
+        if price is not None and (not math.isfinite(price) or price < 0):
+            raise ValueError("Price must be a finite number of zero or more.")
+
+    def get_projects(self):
+        """Return the project ids and names for the terminal picker."""
+        return self._connection.execute(
+            "SELECT id, name FROM project ORDER BY name COLLATE NOCASE, id"
+        ).fetchall()
+
+    def record_stock_out(self, material_id, quantity, project_id=None, project_name=None):
+        """Deduct stock and optionally link it to a project."""
+        self._validate_amounts(quantity)
+        if project_id is not None and project_name is not None:
+            raise ValueError("Choose an existing project or enter a new name, not both.")
+        if project_name is not None:
+            project_name = project_name.strip()
+            if not project_name:
+                raise ValueError("Project name cannot be empty.")
+        self.get_material(material_id)
+        with self._connection:
+            if project_name is not None:
+                project_id = self._connection.execute(
+                    "INSERT INTO project (name) VALUES (?)", (project_name,)
+                ).lastrowid
+            # The existing schema uses "discarded" for an outflow not charged to a project.
+            movement_type = "used" if project_id is not None else "discarded"
+            self._connection.execute(
+                """
+                INSERT INTO stock_movement
+                    (material_id, project_id, quantity, movement_type)
+                VALUES (?, ?, ?, ?)
+                """,
+                (material_id, project_id, quantity, movement_type)
+            )
+
+    def get_project_cost(self, project_id):
+        """Return usage lines, known cost subtotal and number of unknown costs."""
+        rows = self._connection.execute(
+            """
+            WITH purchase_prices AS (
+                SELECT material_id, SUM(total_price) / SUM(quantity) AS unit_price
+                FROM stock_entry
+                WHERE total_price IS NOT NULL
+                GROUP BY material_id
+            )
+            SELECT m.name, m.unit, s.quantity, p.unit_price
+            FROM stock_movement AS s
+            JOIN material AS m ON m.id = s.material_id
+            LEFT JOIN purchase_prices AS p ON p.material_id = m.id
+            WHERE s.project_id = ? AND s.movement_type = 'used'
+            ORDER BY s.registered_at, s.id
+            """,
+            (project_id,)
+        ).fetchall()
+        subtotal = sum(
+            quantity * price for _, _, quantity, price in rows if price is not None
+        )
+        unknown_count = sum(price is None for _, _, _, price in rows)
+        return rows, subtotal, unknown_count
+
+    def get_stock_report(self):
+        """Return remaining stock and weighted purchase prices per name and unit."""
+        cursor = self._connection.execute(
+            """
+            WITH purchases AS (
+                SELECT material_id, SUM(quantity) AS quantity,
+                       SUM(total_price) AS total_price,
+                       SUM(CASE WHEN total_price IS NOT NULL THEN quantity END)
+                           AS priced_quantity
+                FROM stock_entry
+                GROUP BY material_id
+            ), outflows AS (
+                SELECT material_id, SUM(quantity) AS quantity
+                FROM stock_movement
+                GROUP BY material_id
+            )
+            SELECT MIN(TRIM(m.name)) AS material_name,
+                   m.unit,
+                   SUM(COALESCE(p.quantity, 0) - COALESCE(o.quantity, 0)) AS quantity,
+                   SUM(p.total_price) / NULLIF(SUM(p.priced_quantity), 0)
+                       AS weighted_unit_price
+            FROM material AS m
+            LEFT JOIN purchases AS p ON p.material_id = m.id
+            LEFT JOIN outflows AS o ON o.material_id = m.id
+            GROUP BY TRIM(m.name) COLLATE NOCASE, m.unit
+            ORDER BY material_name COLLATE NOCASE, m.unit
+            """
+        )
+        return cursor.fetchall()
