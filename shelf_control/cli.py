@@ -2,65 +2,21 @@
 
 """Terminal menu for Shelf Control."""
 
-import atexit
 import math
-import os
 import sqlite3
-import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from functools import lru_cache
 from pathlib import Path
 from unicodedata import combining, normalize
 
 from shelf_control.models import MaterialNotFoundError
 from shelf_control.reports import export_stock_report
-
-
-@lru_cache(maxsize=1)
-def enable_windows_colors():
-    """Enable escape-sequence colors in the current Windows console only."""
-    from ctypes import WinDLL, byref, wintypes
-    from msvcrt import get_osfhandle
-
-    try:
-        handle = get_osfhandle(sys.stdout.fileno())
-        kernel = WinDLL("kernel32")
-        kernel.GetConsoleMode.argtypes = (wintypes.HANDLE, wintypes.LPDWORD)
-        kernel.GetConsoleMode.restype = wintypes.BOOL
-        kernel.SetConsoleMode.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-        kernel.SetConsoleMode.restype = wintypes.BOOL
-        previous = wintypes.DWORD()
-        if not kernel.GetConsoleMode(handle, byref(previous)):
-            return False
-
-        # Process ordinary control characters and ANSI sequences.
-        mode = previous.value | 0x0001 | 0x0004
-        if mode == previous.value:
-            return True
-        if not kernel.SetConsoleMode(handle, mode):
-            return False
-    except (OSError, ValueError):
-        return False
-
-    atexit.register(kernel.SetConsoleMode, handle, previous.value)
-    return True
-
-
-def accent(text, code):
-    """Use normal-intensity ANSI colors only in compatible terminals."""
-    if not sys.stdout.isatty() or "NO_COLOR" in os.environ:
-        return text
-    if os.environ.get("TERM") == "dumb":
-        return text
-    if os.name == "nt" and not enable_windows_colors():
-        return text
-    return f"\033[{code}m{text}\033[0m"
+from shelf_control.terminal_style import format_error, format_heading, format_prompt
 
 
 def heading(title, blank=False):
     """Mark a screen title without adding new colors or separators."""
-    print("\n" + accent(title, 1))
+    print("\n" + format_heading(title))
     if blank:
         print()
 
@@ -70,7 +26,7 @@ class QuitRequested(Exception):
 
 
 def ask(prompt):
-    answer = input(accent(prompt, 33))
+    answer = input(format_prompt(prompt))
     if answer.strip().casefold() == "q":
         raise QuitRequested
     return answer
@@ -102,7 +58,7 @@ def amount_text(quantity, unit):
 
 
 def show_error(message):
-    print(accent(str(message), 31))
+    print(format_error(str(message)))
 
 
 @dataclass
@@ -746,15 +702,12 @@ def correct_movement(database, material_id, name, unit, old_quantity, update, un
 
 
 def show_project_cost(database, project_id):
-    lines, _, unknown_count = database.get_project_cost(project_id)
+    lines, subtotal, unknown_count = database.get_project_cost(project_id)
     if not lines:
         print("No material usage recorded yet.")
         return
-    subtotal = 0
     for name, unit, quantity, unit_price in lines:
-        cost = None if unit_price is None else round(quantity * unit_price, 2)
-        if cost is not None:
-            subtotal += cost
+        cost = None if unit_price is None else quantity * unit_price
         print(f"{name}: {amount_text(quantity, unit)} | Cost: {price_text(cost)}")
     if unknown_count:
         if unknown_count < len(lines):

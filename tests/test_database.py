@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 
-import sqlite3
-import pytest
+"""Functional tests for database operations, prices and CSV export."""
+
 import csv
+import sqlite3
+
+import pytest
 
 from shelf_control.database import Database
 from shelf_control.models import MaterialNotFoundError
@@ -162,12 +165,14 @@ def test_existing_movements_are_costed_from_purchases_after_restart(tmp_path):
     old = sqlite3.connect(file)
     try:
         old.executescript(SCHEMA)
-        old.execute("INSERT INTO material (id, name, unit) VALUES (1, 'Wood', 'meter')")
-        old.execute("INSERT INTO project (id, name) VALUES (1, 'Shelf')")
-        old.execute("INSERT INTO stock_entry (material_id, quantity, total_price) VALUES (1, 5, 25)")
+        old.execute("INSERT INTO material (id, name, unit) VALUES (?, ?, ?)", (1, "Wood", "meter"))
+        old.execute("INSERT INTO project (id, name) VALUES (?, ?)", (1, "Shelf"))
+        old.execute("INSERT INTO stock_entry (material_id, quantity, total_price) VALUES (?, ?, ?)",
+                    (1, 5, 25))
         old.execute(
             "INSERT INTO stock_movement (material_id, project_id, quantity, movement_type) "
-            "VALUES (1, 1, 2, 'used')"
+            "VALUES (?, ?, ?, ?)",
+            (1, 1, 2, "used")
         )
         old.commit()
     finally:

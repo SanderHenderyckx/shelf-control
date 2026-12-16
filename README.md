@@ -9,7 +9,7 @@ A Python course project to track materials for DIY projects. I often use materia
 - Correct or undo purchases and material usage. Edit material and project details or merge duplicate materials.
 - Delete materials or projects only when they have no linked bookings. Change a unit only when the material has no bookings.
 
-The data stays in a local SQLite database. Project estimates use the current weighted purchase price. Stock with no known purchase price still counts towards the quantity, but not towards that average.
+The data stays in a local SQLite database. Project estimates use the current weighted purchase price. The project total is rounded after adding up the costs. Stock with no known purchase price still counts towards the quantity, but not towards that average.
 
 ## Setup
 
@@ -46,4 +46,4 @@ Use `B` to go back, `M` for the main menu where shown, and `Q` to quit. To use a
 .venv\Scripts\python.exe -m pytest
 ```
 
-The tests use separate databases and export files. Don't include your local settings, database or generated CSV files when committing.
+Database and CSV tests are in `tests/test_database.py`; additional terminal tests are in `tests/test_cli.py`. They use separate databases and export files. Don't include your local settings, database or generated CSV files when committing.

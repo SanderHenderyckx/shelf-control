@@ -9,15 +9,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS project (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    description TEXT,
-    status TEXT NOT NULL DEFAULT 'planned'
-        CHECK (status IN (
-            'planned', 'in_progress', 'completed', 'cancelled'
-        )),
-    consumables_percentage REAL NOT NULL DEFAULT 0
-        CHECK (consumables_percentage >= 0),
-    consumables_override REAL
-        CHECK (consumables_override >= 0)
+    description TEXT
 );
 
 CREATE TABLE IF NOT EXISTS material (
@@ -33,11 +25,7 @@ CREATE TABLE IF NOT EXISTS stock_entry (
     material_id INTEGER NOT NULL REFERENCES material(id),
     quantity REAL NOT NULL CHECK (quantity > 0),
     total_price REAL CHECK (total_price >= 0),
-    price_is_estimated INTEGER NOT NULL DEFAULT 0
-        CHECK (price_is_estimated IN (0, 1)),
-    original_project_id INTEGER REFERENCES project(id),
-    registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    note TEXT
+    registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS stock_movement (
@@ -48,7 +36,6 @@ CREATE TABLE IF NOT EXISTS stock_movement (
     movement_type TEXT NOT NULL
         CHECK (movement_type IN ('used', 'discarded')),
     registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    note TEXT,
     CHECK (movement_type != 'used' OR project_id IS NOT NULL)
 );
 
@@ -284,7 +271,7 @@ class Database:
             cursor = self._connection.execute(
                 """
                 UPDATE stock_entry
-                SET quantity = ?, total_price = ?, price_is_estimated = 0
+                SET quantity = ?, total_price = ?
                 WHERE id = ?
                 """,
                 (quantity, total_price, entry_id)
@@ -387,14 +374,12 @@ class Database:
                 raise ValueError("This project no longer exists.")
 
     def project_has_bookings(self, project_id):
-        """Check all ways a booking can refer to this project."""
-        return bool(self._connection.execute(
-            """
-            SELECT EXISTS(SELECT 1 FROM stock_movement WHERE project_id = ?)
-                OR EXISTS(SELECT 1 FROM stock_entry WHERE original_project_id = ?)
-            """,
-            (project_id, project_id)
-        ).fetchone()[0])
+        """Check whether this project has any recorded material usage."""
+        row = self._connection.execute(
+            "SELECT 1 FROM stock_movement WHERE project_id = ? LIMIT 1",
+            (project_id,)
+        ).fetchone()
+        return row is not None
 
     def delete_project(self, project_id):
         """Remove an empty project without deleting stock or usage."""

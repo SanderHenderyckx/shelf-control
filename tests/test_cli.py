@@ -1,4 +1,4 @@
-"""Check the menu flows using disposable data and export files."""
+"""Additional tests of terminal interactions, using disposable data."""
 
 import sqlite3
 
@@ -220,13 +220,14 @@ def test_standalone_usage_allows_enter_to_skip_project(db, monkeypatch, capsys):
 def test_windows_prompt_and_error_colors_respect_no_color(monkeypatch, capsys):
     from types import SimpleNamespace
     import shelf_control.cli as cli
+    import shelf_control.terminal_style as style
 
     terminal = SimpleNamespace(isatty=lambda: True)
     windows = SimpleNamespace(name="nt", environ={})
     with monkeypatch.context() as patch:
-        patch.setattr(cli, "sys", SimpleNamespace(stdout=terminal))
-        patch.setattr(cli, "os", windows)
-        patch.setattr(cli, "enable_windows_colors", lambda: True)
+        patch.setattr(style, "sys", SimpleNamespace(stdout=terminal))
+        patch.setattr(style, "os", windows)
+        patch.setattr(style, "_enable_windows_colors", lambda: True)
         patch.setattr("builtins.input", lambda prompt: prompt)
         assert cli.ask("Choose: ") == "\033[33mChoose: \033[0m"
         cli.show_error("Invalid choice.")
@@ -235,7 +236,7 @@ def test_windows_prompt_and_error_colors_respect_no_color(monkeypatch, capsys):
         cli.heading("Confirm material usage")
         assert cli.ask("Choose: ") == "Choose: "
         windows.environ.clear()
-        patch.setattr(cli, "enable_windows_colors", lambda: False)
+        patch.setattr(style, "_enable_windows_colors", lambda: False)
         assert cli.ask("Choose: ") == "Choose: "
     assert capsys.readouterr().out == ("\033[31mInvalid choice.\033[0m\n"
                                       "\n\033[1mStock report\033[0m\n"
@@ -483,3 +484,15 @@ def test_only_empty_stock_skips_export(db, monkeypatch, tmp_path, capsys):
     db.add_material("MDF", "m2")
     play_menu(db, monkeypatch, "4", "", "q")
     assert "MDF;m2;0;" in (tmp_path / "stock_report.csv").read_text(encoding="utf-8-sig")
+
+
+def test_project_total_rounds_after_adding_usage(db, monkeypatch, capsys):
+    material = db.add_material_with_stock("MDF", "m2", None, 4, 0.50)
+    separate = db.add_project("Separate bookings")
+    together = db.add_project("Single booking")
+    db.record_stock_out(material.id, 1, project_id=separate)
+    db.record_stock_out(material.id, 1, project_id=separate)
+    db.record_stock_out(material.id, 2, project_id=together)
+    play_menu(db, monkeypatch, "6", "1", "b", "2", "q")
+    output = capsys.readouterr().out
+    assert output.count("Estimated material cost: \u20ac 0,25") == 2
