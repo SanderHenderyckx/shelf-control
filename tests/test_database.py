@@ -46,7 +46,7 @@ def test_add_stock_entry_for_missing_material(db):
 def test_export_stock_report(db, tmp_path):
     screws = db.add_material('Schroeven', 'piece')
     db.add_material('MDF', 'm2')
-    db.add_stock_entry(screws.id, 400)
+    db.add_stock_entry(screws.id, 400.5)
     db.add_stock_entry(screws.id, 100, 8)
 
     report = tmp_path / 'stock_report.csv'
@@ -56,10 +56,10 @@ def test_export_stock_report(db, tmp_path):
         rows = list(csv.DictReader(file, delimiter=';'))
 
     actual = [
-        (r['material'], r['unit'], float(r['quantity']), r['weighted_unit_price'])
+        (r['material'], r['unit'], r['quantity'], r['weighted_unit_price'])
         for r in rows
     ]
-    assert actual == [('MDF', 'm2', 0, ''), ('Schroeven', 'piece', 500, '0.08')]
+    assert actual == [('MDF', 'm2', '0', ''), ('Schroeven', 'piece', '500,5', '0,08')]
 
 
 def test_stock_report_groups_by_name_and_unit(db):

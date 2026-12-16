@@ -8,8 +8,10 @@ import os
 import sqlite3
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from unicodedata import combining, normalize
 
 from shelf_control.models import MaterialNotFoundError
 from shelf_control.reports import export_stock_report
@@ -67,6 +69,26 @@ def ask(prompt):
     return answer
 
 
+def read_name(prompt):
+    """Read text, allowing an exact navigation key when quoted."""
+    answer = ask(prompt).strip()
+    if answer.casefold() == "b":
+        return None
+    if len(answer) == 3 and answer[0] == answer[-1] == '"' and answer[1].casefold() in "bq":
+        return answer[1]
+    return answer
+
+
+def search_key(text):
+    """Match accented and unaccented spellings without renaming records."""
+    return "".join(char for char in normalize("NFD", text.casefold()) if not combining(char))
+
+
+def amount_text(quantity, unit):
+    unit_label = unit + "s" if unit in ("piece", "meter") and abs(quantity) != 1 else unit
+    return f"{quantity:g} {unit_label}"
+
+
 def show_error(message):
     print(accent(str(message), 31))
 
@@ -80,25 +102,32 @@ class MaterialDraft:
     description: str | None
 
 
-def material_label(database, material, show_details=False):
+def material_label(database, material, show_details=False, show_stock=False):
     label = f"{material.name} ({material.unit})"
-    if show_details:
+    if show_details and material.description:
+        label += f" | {material.description}"
+    if show_details or show_stock:
         quantity, _, _ = database.get_material_stock_summary(material.id)
-        description = material.description or "No description"
-        label += f" | {description} | Stock: {quantity:g} {material.unit} | #{material.id}"
+        label += f" | In stock: {amount_text(quantity, material.unit)}"
     return label
 
 
-def read_new_material(database, suggested_name=""):
+def choose_unit():
+    units = ("piece", "meter", "m2")
+    print("\n  1. Piece\n  2. Meter\n  3. Square meter (m2)\n  B. Back")
+    choice = choose_number("Enter a unit number (B to cancel): ", len(units))
+    return None if choice is CANCELLED else units[choice - 1]
+
+
+def read_new_material(database, suggested_name="", back_to="search"):
     """Return a draft, an existing match, or None on cancellation."""
-    print("\nNew material")
-    print("  B: cancel new material and return to search")
+    print(f"\nNew material\n\n  B: cancel new material and return to {back_to}")
     prompt = "Material name (B to cancel): "
     if suggested_name:
         prompt = f"Material name (Enter for {suggested_name}, B to cancel): "
     while True:
-        name_input = ask(prompt).strip()
-        if name_input.casefold() == "b":
+        name_input = read_name(prompt)
+        if name_input is None:
             return None
         name = name_input or suggested_name
         if any(character.isalpha() for character in name):
@@ -107,22 +136,9 @@ def read_new_material(database, suggested_name=""):
         prompt = "Material name (B to cancel): "
         suggested_name = ""
 
-    print()
-    units = {"1": "piece", "2": "meter", "3": "m2"}
-    print("  1. Piece")
-    print("  2. Meter")
-    print("  3. Square meter (m2)")
-    print("  B. Cancel new material and return to search")
-
-    while True:
-        unit_choice = ask("Enter a unit number (B to cancel): ").strip().casefold()
-        if unit_choice == "b":
-            return None
-        if unit_choice in units:
-            break
-        show_error("Please choose 1, 2, 3 or B to cancel the new material.")
-
-    unit = units[unit_choice]
+    unit = choose_unit()
+    if unit is None:
+        return None
     existing = [
         material for material in database.get_materials()
         if material.name.strip().casefold() == name.casefold() and material.unit == unit
@@ -144,21 +160,26 @@ def read_new_material(database, suggested_name=""):
                 return existing[selection - 1]
             show_error("Choose an option from the list.")
 
-    description = ask("Description (Enter to skip, B to cancel): ").strip()
-    if description.casefold() == "b":
+    description = read_name("Description (Enter to skip, B to cancel): ")
+    if description is None:
         return None
     return MaterialDraft(name, unit, description or None)
 
 
-def choose_material(database, allow_new=True, back_to="the main menu", initial_search=None):
+def choose_material(database, allow_new=True, back_to="the main menu", initial_search=None,
+                    title="Select material", show_stock=False):
     """Return the chosen material or draft and the last search term."""
+    materials = database.get_materials()
+    if not materials and not allow_new:
+        print(f"\n{title}\n\nNo materials yet. Use Add stock from the main menu.")
+        return None, None
     while True:
         if initial_search is None:
-            print("\nType a material name or part of it.")
+            print(f"\n{title}\n\nType a material name or part of it.")
             print("  Enter: show all materials")
             print(f"  B: back to {back_to}")
-            search = ask("Search: ").strip()
-            if search.casefold() == "b":
+            search = read_name("Search: ")
+            if search is None:
                 return None, None
         else:
             search = initial_search
@@ -168,13 +189,15 @@ def choose_material(database, allow_new=True, back_to="the main menu", initial_s
 
         matches = [
             material
-            for material in database.get_materials()
-            if search.casefold() in material.name.casefold()
+            for material in materials
+            if search_key(search) in search_key(material.name)
         ]
 
         print()
         if not matches:
             print("No materials found.")
+            if not allow_new:
+                print(f"Type another name, or use B to return to {back_to}.")
         if allow_new:
             print("  0. Add new material")
         elif not matches:
@@ -185,7 +208,8 @@ def choose_material(database, allow_new=True, back_to="the main menu", initial_s
             counts[key] = counts.get(key, 0) + 1
         for number, material in enumerate(matches, start=1):
             key = (material.name.strip().casefold(), material.unit)
-            label = material_label(database, material, show_details=counts[key] > 1)
+            label = material_label(database, material, show_details=counts[key] > 1,
+                                   show_stock=show_stock)
             print(f"  {number}. {label}")
         print("  B. Back to search")
 
@@ -215,6 +239,13 @@ BACK_TO_PROJECTS = object()
 MAIN_MENU = object()
 
 
+def parse_number(text):
+    """Read comma or dot decimals without allowing digit grouping."""
+    if "_" in text:
+        raise ValueError("Digit grouping is not supported.")
+    return float(text.replace(",", "."))
+
+
 def read_number(prompt, minimum, allow_equal=False, default=CANCELLED, allow_unknown=False):
     """Retry a numeric input without asking for the other fields again."""
     while True:
@@ -226,14 +257,14 @@ def read_number(prompt, minimum, allow_equal=False, default=CANCELLED, allow_unk
         if allow_unknown and answer.casefold() == "u":
             return None
         try:
-            value = float(answer)
+            value = parse_number(answer)
         except ValueError:
-            show_error("Enter a number. Use a dot for decimals.")
+            show_error("Enter a number with a comma or dot for decimals, without thousands separators.")
             continue
         if math.isfinite(value) and (value > minimum or (allow_equal and value == minimum)):
             return value
         limit = "zero or more" if allow_equal else "greater than zero"
-        show_error(f"Enter a finite number {limit}.")
+        show_error(f"Enter a number {limit}. Values like inf and nan are not allowed.")
 
 
 def choose_number(prompt, count, allow_empty=False, allow_zero=False, allow_main=False):
@@ -262,84 +293,171 @@ def choose_number(prompt, count, allow_empty=False, allow_zero=False, allow_main
 
 def confirm(question):
     while True:
-        answer = ask(f"{question} (y/n, Enter = no): ").strip().casefold()
+        answer = ask(f"{question} (y/n): ").strip().casefold()
         if answer in ("y", "yes"):
             return True
-        if answer in ("", "n", "no"):
+        if answer in ("n", "no"):
             return False
         show_error("Enter y for yes or n for no.")
 
 
 def price_text(price):
-    return "Unknown" if price is None else f"{price:.2f}"
+    return "Unknown" if price is None else f"{price:.2f}".replace(".", ",")
+
+
+def format_local_time(timestamp):
+    """Display SQLite's UTC timestamp in the computer's local time zone."""
+    moment = datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S")
+    utc_moment = moment.replace(tzinfo=timezone.utc)
+    return utc_moment.astimezone().strftime("%d/%m/%Y %H:%M")
 
 
 def correct_stock(database):
     search = None
     while True:
-        material, search = choose_material(database, allow_new=False, initial_search=search)
+        material, search = choose_material(
+            database, allow_new=False, initial_search=search, title="Correct stock or material"
+        )
         if material is None:
             return
-        print(f"\nCorrect: {material.name} ({material.unit})")
+
+        print(f"\nCorrect stock: {material.name} ({material.unit})\n")
         print("  1. Correct a stock entry")
         print("  2. Rename material")
+        print("  3. Correct usage without a project")
+        print("  4. Edit material description")
+        print("  5. Change unit")
+        print("  6. Delete material")
         print("  B. Back to material selection")
-        action = choose_number("Enter a menu number (B back to materials): ", 2)
+        action = choose_number("Enter a menu number (B back to materials): ", 6)
         if action is CANCELLED:
             continue
-        if action == 2:
+        if action == 1:
+            if correct_purchase(database, material):
+                return
+        elif action == 2:
             if rename_material(database, material):
                 return
-            continue
-
-        history = database.get_purchase_history(material.id)
-        if not history:
-            print("No stock entries to correct for this material.")
+        elif action == 3:
+            correct_standalone_usage(database, material)
+            return
+        elif action == 4:
+            print(f"\nDescription: {material.name}\n")
+            print(f"Current description: {material.description or 'None'}")
+            description = read_name("New description (Enter to clear, B to cancel): ")
+            if description is not None and (description or None) != material.description:
+                if confirm("Save description?"):
+                    database.set_material_description(material.id, description or None)
+                    print("Description updated.")
+            return
+        elif action == 5:
+            if database.material_has_bookings(material.id):
+                print("The unit cannot be changed after a booking.")
+            else:
+                print(f"\nChange unit: {material.name}")
+                unit = choose_unit()
+                if unit is not None and unit != material.unit and confirm(f"Change {material.unit} to {unit}?"):
+                    database.change_material_unit(material.id, unit)
+                    print("Unit updated.")
+            return
+        elif action == 6:
+            if database.material_has_bookings(material.id):
+                print("This material cannot be deleted while it has bookings.")
+            elif confirm(f'Delete empty material "{material.name}"?'):
+                database.delete_material(material.id)
+                print("Material deleted.")
             return
 
-        print(f"\nStock entries: {material.name}")
-        for number, (_, date, quantity, total_price) in enumerate(history, start=1):
-            print(f"  {number}. {date} | {quantity:g} {material.unit} | Total price: {price_text(total_price)}")
-        print("  B. Back to material selection")
-        selected = choose_number("Enter a stock entry number (B back to materials): ", len(history))
-        if selected is not CANCELLED:
-            break
+
+def correct_purchase(database, material):
+    history = database.get_purchase_history(material.id)
+    if not history:
+        print("\nNo stock entries to correct for this material.")
+        return False
+
+    print(f"\nStock entries: {material.name}\n")
+    for number, (_, date, quantity, total_price) in enumerate(history, start=1):
+        print(f"  {number}. {format_local_time(date)} | {amount_text(quantity, material.unit)}"
+              f" | Total price: {price_text(total_price)}")
+    print("  B. Back to material selection")
+    selected = choose_number("Enter a stock entry number (B back to materials): ", len(history))
+    if selected is CANCELLED:
+        return False
 
     entry_id, date, old_quantity, old_price = history[selected - 1]
+    print(f"\nStock entry: {material.name}\n")
+    print("  1. Change quantity or price")
+    print("  2. Undo this purchase")
+    print("  B. Back to material selection")
+    action = choose_number("Choose: ", 2)
+    if action is CANCELLED:
+        return False
+    remaining, _, _ = database.get_material_stock_summary(material.id)
+    if action == 2:
+        print(f"Stock: {amount_text(remaining, material.unit)} -> "
+              f"{amount_text(remaining - old_quantity, material.unit)}")
+        print("Project estimates may change when this purchase is removed.")
+        if confirm("Undo this purchase?"):
+            database.undo_purchase(entry_id)
+            print("Purchase undone.")
+        else:
+            print("Correction cancelled.")
+        return True
+
     quantity = read_number(
         f"Quantity ({material.unit}, Enter to keep {old_quantity:g}, B to cancel): ",
         0, default=old_quantity
     )
     if quantity is CANCELLED:
-        return
+        return True
     total_price = read_number(
         f"Total price (Enter to keep {price_text(old_price)}, U for unknown, B to cancel): ",
         0, allow_equal=True, default=old_price, allow_unknown=True
     )
     if total_price is CANCELLED:
-        return
+        return True
     if quantity == old_quantity and total_price == old_price:
         print("No changes to save.")
-        return
+        return True
 
-    remaining, _, _ = database.get_material_stock_summary(material.id)
     corrected_remaining = remaining - old_quantity + quantity
-    print(f"{date}: {old_quantity:g} -> {quantity:g} {material.unit}; "
+    print(f"{format_local_time(date)}: {old_quantity:g} -> {quantity:g} {material.unit}; "
           f"total {price_text(old_price)} -> {price_text(total_price)}")
     if corrected_remaining < 0:
-        print(f"Warning: remaining stock will be {corrected_remaining:g} {material.unit}.")
+        print(f"Warning: remaining stock will be {amount_text(corrected_remaining, material.unit)}.")
     if not confirm("Save correction?"):
         print("Correction cancelled.")
-        return
+        return True
     database.correct_purchase(entry_id, quantity, total_price)
     print("Stock entry corrected. Project estimates use the updated price.")
+    return True
+
+
+def correct_standalone_usage(database, material):
+    print(f"\nUsage without a project: {material.name}\n")
+    entries = database.get_standalone_usage(material.id)
+    if not entries:
+        print("No standalone usage to correct for this material.")
+        return
+    for number, (_, date, quantity) in enumerate(entries, start=1):
+        print(f"  {number}. {format_local_time(date)} | {amount_text(quantity, material.unit)}")
+    print("  B. Back")
+    selected = choose_number("Choose a usage entry: ", len(entries))
+    if selected is CANCELLED:
+        return
+    entry_id, _, old_quantity = entries[selected - 1]
+    correct_movement(
+        database, material.id, material.name, material.unit, old_quantity,
+        lambda new_quantity: database.correct_standalone_usage(material.id, entry_id, new_quantity),
+        lambda: database.undo_standalone_usage(material.id, entry_id)
+    )
 
 
 def rename_material(database, material):
     """Rename one material without touching its purchases or usage."""
     while True:
-        name = ask("New material name (B back to materials): ").strip()
-        if name.casefold() == "b":
+        name = read_name("New material name (B back to materials): ")
+        if name is None:
             return False
         if not any(character.isalpha() for character in name):
             show_error("Enter a material name with at least one letter.")
@@ -419,8 +537,8 @@ def choose_project(database, for_usage=False, allow_new=False):
         while True:
             prompt = ("Project name (B to cancel usage): " if for_usage
                       else "Project name (B back to projects): ")
-            name = ask(prompt).strip()
-            if name.casefold() == "b":
+            name = read_name(prompt)
+            if name is None:
                 return (CANCELLED if for_usage else BACK_TO_PROJECTS), None
             if not name:
                 show_error("Project name cannot be empty.")
@@ -435,12 +553,15 @@ def choose_project(database, for_usage=False, allow_new=False):
     return projects[selection - 1]
 
 
-def read_usage(database, back_to):
-    material, _ = choose_material(database, allow_new=False, back_to=back_to)
+def read_usage(database, back_to, project_name=None):
+    title = f"Record usage: {project_name}" if project_name else "Record material usage"
+    material, _ = choose_material(
+        database, allow_new=False, back_to=back_to, title=title, show_stock=True
+    )
     if material is None:
         return None
     remaining, unit_price, _ = database.get_material_stock_summary(material.id)
-    print(f"\nUse material: {material.name} | In stock: {remaining:g} {material.unit}")
+    print(f"\nUse material: {material.name}\n\nIn stock: {amount_text(remaining, material.unit)}")
     quantity = read_number(f"Quantity used ({material.unit}, B to cancel): ", 0)
     if quantity is CANCELLED:
         print("Usage cancelled.")
@@ -456,30 +577,32 @@ def use_stock(database):
     if project_id is CANCELLED:
         print("Usage cancelled.")
         return
-    if project_name is None:
-        print("No project will be charged.")
-    else:
-        print(f"Project: {project_name}")
     save_usage(database, usage, project_id, project_name)
 
 
 def save_usage(database, usage, project_id, project_name):
     material, quantity, unit_price, remaining = usage
-    if project_name is not None:
-        cost = None if unit_price is None else quantity * unit_price
-        print(f"Cost for this entry: {price_text(cost)}")
-    question = "Record usage?"
-    if quantity > remaining and not math.isclose(quantity, remaining, rel_tol=1e-12):
-        print(f"Warning: stock after this entry will be {remaining - quantity:g} {material.unit}.")
-        question = "Record usage anyway?"
-    if not confirm(question):
+    after = remaining - quantity
+    if math.isclose(quantity, remaining, rel_tol=1e-12):
+        after = 0
+    cost = None if unit_price is None else quantity * unit_price
+    print("\nConfirm material usage\n")
+    print(f"Material: {material.name}")
+    print(f"Quantity used: {amount_text(quantity, material.unit)}")
+    print(f"Project: {project_name or 'None'}")
+    print(f"Stock: {amount_text(remaining, material.unit)} -> {amount_text(after, material.unit)}")
+    print(f"Estimated cost: {price_text(cost)}")
+    if after < 0:
+        print("Warning: this entry will leave negative stock.")
+    print()
+    if not confirm("Save usage?"):
         print("Usage cancelled.")
         return
     database.record_stock_out(
         material.id, quantity, project_id=project_id,
         project_name=project_name if project_id is None else None
     )
-    print(f"Recorded {quantity:g} {material.unit} used: {material.name}.")
+    print(f"Recorded {amount_text(quantity, material.unit)} used: {material.name}.")
 
 
 def manage_projects(database):
@@ -493,21 +616,53 @@ def manage_projects(database):
             project_id = database.add_project(name)
             print(f"Project created: {name}")
         while True:
-            print(f"\nProject: {name}")
+            print(f"\nProject: {name}\n")
+            description = database.get_project_description(project_id)
+            if description:
+                print(f"Description: {description}")
             show_project_cost(database, project_id)
             print("\n  1. Add material usage")
             print("  2. Correct material usage")
+            print("  3. Rename project")
+            print("  4. Delete project")
+            print("  5. Edit project description")
             print("  B. Back to projects")
             print("  M. Main menu")
-            choice = choose_number("Choose: ", 2, allow_main=True)
+            choice = choose_number("Choose: ", 5, allow_main=True)
             if choice is MAIN_MENU:
                 return
             if choice is CANCELLED:
                 break
             if choice == 2:
                 correct_usage(database, project_id)
+            elif choice == 3:
+                print(f"\nRename project: {name}\n")
+                new_name = read_name("New project name (B to cancel): ")
+                if new_name and new_name != name and confirm(f'Rename project to "{new_name}"?'):
+                    try:
+                        database.rename_project(project_id, new_name)
+                    except ValueError as error:
+                        show_error(error)
+                    else:
+                        name = new_name
+                        print("Project renamed.")
+            elif choice == 4:
+                if database.project_has_bookings(project_id):
+                    print("This project cannot be deleted while it has bookings.")
+                elif confirm(f'Delete empty project "{name}"?'):
+                    database.delete_project(project_id)
+                    print("Project deleted.")
+                    break
+            elif choice == 5:
+                print(f"\nDescription: {name}\n")
+                print(f"Current description: {description or 'None'}")
+                new_description = read_name("New description (Enter to clear, B to cancel): ")
+                if new_description is not None and (new_description or None) != description:
+                    if confirm("Save description?"):
+                        database.set_project_description(project_id, new_description or None)
+                        print("Description updated.")
             else:
-                usage = read_usage(database, "the project menu")
+                usage = read_usage(database, "the project menu", project_name=name)
                 if usage is not None:
                     save_usage(database, usage, project_id, name)
 
@@ -520,29 +675,37 @@ def correct_usage(database, project_id):
 
     print("\nRecorded usage")
     for number, (_, _, name, unit, quantity, date) in enumerate(entries, start=1):
-        print(f"  {number}. {name} | {quantity:g} {unit} | {date}")
+        print(f"  {number}. {name} | {amount_text(quantity, unit)} | {format_local_time(date)}")
     print("  B. Back to project")
     selected = choose_number("Enter a usage number (B back to project): ", len(entries))
     if selected is CANCELLED:
         return
 
     entry_id, material_id, name, unit, old_quantity, _ = entries[selected - 1]
-    print(f"\n{name}: {old_quantity:g} {unit} recorded")
+    correct_movement(
+        database, material_id, name, unit, old_quantity,
+        lambda new_quantity: database.correct_project_usage(project_id, entry_id, new_quantity),
+        lambda: database.undo_project_usage(project_id, entry_id)
+    )
+
+
+def correct_movement(database, material_id, name, unit, old_quantity, update, undo):
+    print(f"\n{name}: {amount_text(old_quantity, unit)} recorded\n")
     print("  1. Change quantity")
     print("  2. Undo this usage entry")
-    print("  B. Back to project")
-    action = choose_number("Enter a menu number (B back to project): ", 2)
+    print("  B. Back")
+    action = choose_number("Choose: ", 2)
     if action is CANCELLED:
         return
     if action == 2:
-        if confirm(f"Undo this entry and return {old_quantity:g} {unit} to stock?"):
-            database.undo_project_usage(project_id, entry_id)
+        if confirm(f"Undo this entry and return {amount_text(old_quantity, unit)} to stock?"):
+            undo()
             print("\nUsage undone.")
         else:
             print("\nCorrection cancelled.")
         return
 
-    quantity = read_number(f"New quantity used ({unit}, B back to project): ", 0)
+    quantity = read_number(f"New quantity used ({unit}, B to go back): ", 0)
     if quantity is CANCELLED:
         return
     if quantity == old_quantity:
@@ -550,13 +713,13 @@ def correct_usage(database, project_id):
         return
     remaining, _, _ = database.get_material_stock_summary(material_id)
     new_remaining = remaining + old_quantity - quantity
-    print(f"\nUsage: {old_quantity:g} -> {quantity:g} {unit}")
+    print(f"\nUsage: {old_quantity:g} -> {amount_text(quantity, unit)}")
     question = "Save correction?"
     if new_remaining < 0:
-        print(f"Warning: stock after this correction will be {new_remaining:g} {unit}.")
+        print(f"Warning: stock after this correction will be {amount_text(new_remaining, unit)}.")
         question = "Save correction anyway?"
     if confirm(question):
-        database.correct_project_usage(project_id, entry_id, quantity)
+        update(quantity)
         print("\nUsage corrected.")
     else:
         print("\nCorrection cancelled.")
@@ -572,18 +735,18 @@ def show_project_cost(database, project_id):
         cost = None if unit_price is None else round(quantity * unit_price, 2)
         if cost is not None:
             subtotal += cost
-        print(f"{name}: {quantity:g} {unit} | Cost: {price_text(cost)}")
+        print(f"{name}: {amount_text(quantity, unit)} | Cost: {price_text(cost)}")
     if unknown_count:
         if unknown_count < len(lines):
-            print(f"Known subtotal: {subtotal:.2f}")
+            print(f"Known subtotal: {price_text(subtotal)}")
         print(f"Total cost unknown: {unknown_count} usage line(s) have no known price.")
     else:
-        print(f"Estimated material cost: {subtotal:.2f}")
+        print(f"Estimated material cost: {price_text(subtotal)}")
 
 
 def stock_amount(unit, quantity, average_price):
-    price = "Unknown" if average_price is None else f"{average_price:.2f} per {unit}"
-    return f"{quantity:g} {unit} | price: {price}"
+    price = "Unknown" if average_price is None else f"{price_text(average_price)} per {unit}"
+    return f"{amount_text(quantity, unit)} | price: {price}"
 
 
 def stock_line(row):
@@ -595,7 +758,7 @@ def print_stock_table(rows):
     """Align the overview columns without changing the CSV or stored units."""
     columns = [("Material", "In stock", "Unit price")]
     columns.extend(
-        (name, f"{quantity:g} {unit}", "Unknown" if price is None else f"{price:.2f} / {unit}")
+        (name, f"{amount_text(quantity, unit)}", "Unknown" if price is None else f"{price_text(price)} / {unit}")
         for name, unit, quantity, price in rows
     )
     name_width = max(len(row[0]) for row in columns)
@@ -609,14 +772,14 @@ def show_stock_report(database):
     rows = database.get_stock_report()
     search = ""
     while True:
-        matches = [row for row in rows if search.casefold() in row[0].casefold()]
+        matches = [row for row in rows if search_key(search) in search_key(row[0])]
         print("\nStock report")
         print()
         if search:
             print(f"Filter: {search}")
             print()
         if not rows:
-            print("No materials to show yet.")
+            print("No materials yet. Use Add stock from the main menu.")
             while ask("\nPress B to return to the main menu: ").strip().casefold() != "b":
                 show_error("Enter B to return to the main menu.")
             return
@@ -657,8 +820,7 @@ def read_stock_search(back_to):
     print("\nType a material name or part of it.")
     print("  Enter: show all materials")
     print(f"  B: back to {back_to} without changing the filter")
-    query = ask("Search: ").strip()
-    return None if query.casefold() == "b" else query
+    return read_name("Search: ")
 
 
 def show_detailed_stock_report(database, rows, search):
@@ -714,8 +876,14 @@ def export_report(database):
                     default_name = ""
                     continue
             export_stock_report(database.get_stock_report(), filename)
-        except (OSError, RuntimeError, ValueError) as error:
-            show_error(f"Could not save the report: {error}")
+        except PermissionError:
+            show_error(f"Cannot write {name}. Close it in Excel or choose another path.")
+            continue
+        except FileNotFoundError:
+            show_error(f"The folder for {name} does not exist. Choose an existing folder.")
+            continue
+        except (OSError, RuntimeError, ValueError):
+            show_error(f"Could not save {name}. Check the file name or choose another path.")
             continue
         print(f"\nReport saved to: {filename}")
         return
@@ -725,7 +893,7 @@ def run(database):
     """Run the menu and handle the quit key from any input prompt."""
     try:
         run_menu(database)
-    except QuitRequested:
+    except (QuitRequested, EOFError):
         print("\nShelf Control closed.")
 
 
@@ -751,77 +919,13 @@ def run_menu(database):
 
         elif choice == "2":
             try:
-                material, _ = choose_material(database)
-                if material is None:
-                    continue
-
-                print(f"\nAdd stock: {material.name}")
-                print("  B: cancel stock entry")
-
-                while True:
-                    quantity_input = ask(
-                        f"Quantity to add ({material.unit}): "
-                    ).strip()
-                    if quantity_input.casefold() == "b":
-                        break
-
-                    try:
-                        quantity = float(quantity_input)
-                    except ValueError:
-                        show_error("Enter a number.")
-                        continue
-
-                    if math.isfinite(quantity) and quantity > 0:
-                        break
-
-                    show_error("Enter a finite quantity greater than zero.")
-
-                if quantity_input.casefold() == "b":
-                    print("Stock entry cancelled.")
-                    continue
-
-                while True:
-                    price_input = ask(
-                        "Total price (Enter to skip, B to cancel): "
-                    ).strip()
-                    if price_input.casefold() == "b":
-                        break
-                    if not price_input:
-                        total_price = None
-                        break
-
-                    try:
-                        total_price = float(price_input)
-                    except ValueError:
-                        show_error("Enter a number or press Enter to skip.")
-                        continue
-
-                    if math.isfinite(total_price) and total_price >= 0:
-                        break
-
-                    show_error("Enter a finite price of zero or more, or press Enter to skip.")
-
-                if price_input.casefold() == "b":
-                    print("Stock entry cancelled.")
-                    continue
-
-                if isinstance(material, MaterialDraft):
-                    database.add_material_with_stock(
-                        material.name, material.unit, material.description, quantity, total_price
-                    )
-                else:
-                    database.add_stock_entry(material.id, quantity, total_price)
-                print(f"Added {quantity:g} {material.unit} of {material.name}.")
-
-            except ValueError:
-                show_error("Please enter valid numbers. Use a dot for decimals.")
-            except MaterialNotFoundError as error:
-                show_error(error)
+                add_stock(database)
+            except MaterialNotFoundError:
+                show_error("That material no longer exists. Search again.")
             except sqlite3.IntegrityError:
-                print(
-                    "Quantity must be greater than zero "
-                    "and price cannot be negative."
-                )
+                show_error("Could not save the stock entry. Check the quantity and price.")
+            except sqlite3.OperationalError:
+                show_error("The database could not save the stock entry. Check that it is writable.")
 
         elif choice == "4":
             export_report(database)
@@ -834,8 +938,51 @@ def run_menu(database):
             }
             try:
                 actions[choice](database)
-            except (ValueError, sqlite3.Error) as error:
-                show_error(f"Could not complete the action: {error}")
+            except (ValueError, MaterialNotFoundError) as error:
+                show_error(error)
+            except sqlite3.IntegrityError:
+                show_error("This change conflicts with existing bookings. Nothing was saved.")
+            except sqlite3.OperationalError:
+                show_error("The database could not save the change. Check that it is writable.")
 
         else:
             show_error("Unknown option.")
+
+def add_stock(database):
+    """Save each purchase independently and offer to book the next one."""
+    while True:
+        if database.get_materials():
+            material, _ = choose_material(database, title="Add stock")
+        else:
+            print("\nAdd stock\n\nNo materials yet. Add your first material.")
+            material = read_new_material(database, back_to="the main menu")
+        if material is None:
+            return
+
+        print(f"\nAdd stock: {material.name}\n")
+        print("  B: cancel stock entry")
+        quantity = read_number(f"Quantity to add ({material.unit}): ", 0)
+        if quantity is CANCELLED:
+            print("Stock entry cancelled.")
+            return
+        price = read_number("Total price (Enter to skip, B to cancel): ", 0,
+                            allow_equal=True, default=None)
+        if price is CANCELLED:
+            print("Stock entry cancelled.")
+            return
+
+        if isinstance(material, MaterialDraft):
+            database.add_material_with_stock(
+                material.name, material.unit, material.description, quantity, price
+            )
+        else:
+            database.add_stock_entry(material.id, quantity, price)
+        print(f"\nAdded {amount_text(quantity, material.unit)} of {material.name}.")
+        print("\n  1. Add more stock\n  M. Main menu")
+        while True:
+            choice = ask("Choose: ").strip().casefold()
+            if choice == "m":
+                return
+            if choice == "1":
+                break
+            show_error("Enter 1 to add more stock or M for the main menu.")

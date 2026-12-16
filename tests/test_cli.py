@@ -54,11 +54,11 @@ def test_detailed_stock_report_follows_search_and_can_show_all(db, monkeypatch, 
     assert "Wheel:" not in returned.split("Type a material name", 1)[0]
     assert "Filter:" not in full_detail
     assert (
-        "Total: MDF 18 mm: 7 m2 | price: 9.25 per m2\n"
-        "  5 m2 | price: 10.00 per m2 | Description: From the workshop\n"
-        "  2 m2 | price: 8.00 per m2 | Description: Leftover panel\n"
+        "Total: MDF 18 mm: 7 m2 | price: 9,25 per m2\n"
+        "  5 m2 | price: 10,00 per m2 | Description: From the workshop\n"
+        "  2 m2 | price: 8,00 per m2 | Description: Leftover panel\n"
     ) in detail
-    assert "Total: MDF 18 mm: 9 piece | price: 2.00 per piece\n  9 piece" in detail
+    assert "Total: MDF 18 mm: 9 pieces | price: 2,00 per piece\n  9 pieces" in detail
     assert "Total: MDF 18 mm vochtwerend: 2 m2" in detail
     assert "Total: Wheel: 1 piece | price: Unknown\n  1 piece | price: Unknown" in full_detail
 
@@ -72,12 +72,12 @@ def test_search_directly_from_stock_details(db, monkeypatch, capsys):
     detail, summary = output.split("Detailed stock report", 1)[1].split("\nStock report\n", 1)
     assert "Enter S to search, B to go back, or M for the main menu." in detail
     assert "Filter: wheel" in summary
-    assert any(line.split() == ["Wheel", "0", "piece", "Unknown"] for line in summary.splitlines())
+    assert any(line.split() == ["Wheel", "0", "pieces", "Unknown"] for line in summary.splitlines())
     assert "MDF:" not in summary
 
 
 def test_add_stock_retries_material_name(db, monkeypatch, capsys):
-    play_menu(db, monkeypatch, "2", "", "0", "33", "  ", "Schroef 4x40", "1",
+    play_menu(db, monkeypatch, "2", "33", "  ", "Schroef 4x40", "1",
               "", "10", "", "q")
     assert capsys.readouterr().out.count("Enter a material name with at least one letter.") == 2
     assert db.get_stock_report() == [("Schroef 4x40", "piece", 10, None)]
@@ -100,8 +100,8 @@ def test_project_usage_correction_and_undo(db, monkeypatch, capsys):
     play_menu(db, monkeypatch, "6", "1", "2", "1", "1", "102", "n",
               "2", "1", "1", "2", "y", "b", "b", "q")
     output = capsys.readouterr().out
-    assert "Warning: stock after this correction will be -12 piece." in output
-    assert "Estimated material cost: 0.50" in output
+    assert "Warning: stock after this correction will be -12 pieces." in output
+    assert "Estimated material cost: 0,50" in output
     assert db.get_stock_report() == [("Schroeven", "piece", 88, 0.25)]
     assert db.get_project_usage(project)[0][-2:] == (2, recorded_at)
 
@@ -120,12 +120,13 @@ def test_export_offers_another_file_and_keeps_original(db, monkeypatch, tmp_path
     old.write_text("original", encoding="utf-8")
     new = tmp_path / "new report.csv"
 
-    play_menu(db, monkeypatch, "4", "", "n", str(new), "4", "", "", "b", "q")
+    play_menu(db, monkeypatch, "4", "", "n", str(new), "4", "", "", "n", "b", "q")
 
     assert old.read_text(encoding="utf-8") == "original"
-    assert "MDF;m2;2.0;10.00" in new.read_text(encoding="utf-8-sig")
+    assert "MDF;m2;2,0;10,00" in new.read_text(encoding="utf-8-sig")
     output = capsys.readouterr().out
     assert "Report saved to:" in output
+    assert "Enter y for yes or n for no." in output
     assert "Export cancelled." in output
     assert "4. Export stock summary (CSV)" in output
     assert "Includes all materials, regardless of any search filter." in output
@@ -177,10 +178,11 @@ def test_cancel_search_from_details_returns_to_details_with_filter(db, monkeypat
 
 
 def test_cancel_new_material_returns_to_search(db, monkeypatch, capsys):
+    material = db.add_material("MDF", "m2")
     play_menu(db, monkeypatch, "2", "", "0", "Wood", "b", "b", "q")
     output = capsys.readouterr().out
-    assert "B. Cancel new material and return to search" in output
-    assert db.get_materials() == []
+    assert "B: cancel new material and return to search" in output
+    assert db.get_materials() == [material]
 
 
 def test_cancel_stock_entry_selection_keeps_material_search(db, monkeypatch, capsys):
@@ -188,7 +190,7 @@ def test_cancel_stock_entry_selection_keeps_material_search(db, monkeypatch, cap
     db.add_material("Wheel", "piece")
     play_menu(db, monkeypatch, "5", "mdf", "1", "1", "b", "b", "b", "q")
     output = capsys.readouterr().out
-    assert "Total price: 20.00" in output
+    assert "Total price: 20,00" in output
     assert "B. Back to material selection" in output
     assert "Material results for: mdf" in output
     assert "Wheel" not in output
@@ -253,7 +255,7 @@ def test_rename_does_not_merge_materials_and_requires_confirmation(db, monkeypat
     db.add_material_with_stock("Screw 4x4", "piece", None, 6, 12)
     with pytest.raises(ValueError):
         db.rename_material(screw.id, " screw 4x4 ")
-    play_menu(db, monkeypatch, "5", "screw", "1", "2", "123", "Screw 4x4", "", "Screw 4x5", "", "q")
+    play_menu(db, monkeypatch, "5", "screw", "1", "2", "123", "Screw 4x4", "", "n", "Screw 4x5", "n", "q")
     output = capsys.readouterr().out
     assert "Combined stock: 11 piece" in output
     assert "Merge cancelled. No changes were saved." in output
@@ -373,8 +375,8 @@ def test_main_menu_layout_and_stock_report_spacing(db, monkeypatch, capsys):
     assert "\nStock report\n\nMaterial" in output
     lines = output.splitlines()
     heading, mdf, wheel = lines[lines.index("Stock report") + 2:][:3]
-    assert "10.00" in mdf and "Unknown" in wheel
-    assert heading.index("Unit price") == mdf.index("10.00") == wheel.index("Unknown")
+    assert "10,00" in mdf and "Unknown" in wheel
+    assert heading.index("Unit price") == mdf.index("10,00") == wheel.index("Unknown")
 
 
 def test_quit_from_price_discards_unfinished_stock_entry_and_keeps_saved_stock(db, monkeypatch, capsys):
@@ -395,3 +397,71 @@ def test_quit_from_confirmation_does_not_save_unconfirmed_usage(db, monkeypatch,
     assert "Shelf Control closed." in output
     assert db.get_project_usage(project) == []
     assert db.get_material_stock_summary(material.id) == (2, 10, 2)
+
+
+def test_first_purchase_and_another_purchase_without_main_menu(db, monkeypatch, capsys):
+    play_menu(db, monkeypatch, "2", '"Q"', "1", "", "2", "2,50",
+              "1", '"q"', "1", "3", "", "m", "q")
+    output = capsys.readouterr().out
+    assert "Add your first material." in output
+    assert "Added 2 pieces of Q." in output
+    assert output.count("Type a material name or part of it.") == 1
+    assert db.get_stock_report() == [("Q", "piece", 5, 1.25)]
+
+
+def test_usage_confirms_after_accent_insensitive_search(db, monkeypatch, capsys):
+    material = db.add_material_with_stock("Ge\u00efmpregneerd hout", "meter", None, 2, 8)
+    play_menu(db, monkeypatch, "3", "geimpregneerd", "1", "3", "", "", "n", "q")
+    output = capsys.readouterr().out
+    assert "In stock: 2 meters" in output
+    assert "Project: None" in output
+    assert "Stock: 2 meters -> -1 meter" in output
+    assert "Estimated cost: 12,00" in output
+    assert "Enter y for yes or n for no." in output
+    assert db.get_material_stock_summary(material.id) == (2, 4, 2)
+
+
+def test_removing_mistaken_bookings_keeps_project_usage(db, monkeypatch, capsys):
+    material = db.add_material_with_stock("MDF", "m2", None, 10, 20)
+    db.add_stock_entry(material.id, 100, 300)
+    project = db.add_project("Shelf")
+    db.record_stock_out(material.id, 2, project_id=project)
+    db.record_stock_out(material.id, 3)
+
+    play_menu(db, monkeypatch, "5", "mdf", "1", "3", "1", "1", "5", "y",
+              "5", "mdf", "1", "3", "1", "2", "y",
+              "5", "mdf", "1", "1", "1", "2", "y", "q")
+    output = capsys.readouterr().out
+    assert "Usage corrected." in output
+    assert "Usage undone." in output
+    assert "Purchase undone." in output
+    assert db.get_material_stock_summary(material.id) == (8, 2, 10)
+    assert db.get_project_cost(project)[1] == 4
+
+
+def test_empty_records_can_be_edited_and_deleted_but_bookings_are_protected(db):
+    empty = db.add_material("Wood", "meter")
+    db.set_material_description(empty.id, "Offcuts")
+    db.change_material_unit(empty.id, "piece")
+    assert db.get_material(empty.id).description == "Offcuts"
+    assert db.get_material(empty.id).unit == "piece"
+    db.delete_material(empty.id)
+
+    empty_project = db.add_project("Empty")
+    db.rename_project(empty_project, "Empty shelf")
+    db.set_project_description(empty_project, "In the shed")
+    assert db.get_project_description(empty_project) == "In the shed"
+    db.delete_project(empty_project)
+
+    material = db.add_material_with_stock("Wood", "meter", None, 4, 8)
+    project = db.add_project("Shelf")
+    db.record_stock_out(material.id, 1, project_id=project)
+    for edit in (lambda: db.delete_material(material.id),
+                 lambda: db.change_material_unit(material.id, "piece"),
+                 lambda: db.delete_project(project)):
+        with pytest.raises(ValueError):
+            edit()
+    with pytest.raises(ValueError):
+        db.undo_standalone_usage(material.id, db.get_project_usage(project)[0][0])
+    assert db.get_material_stock_summary(material.id) == (3, 2, 4)
+    assert db.get_project_cost(project)[1] == 2

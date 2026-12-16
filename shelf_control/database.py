@@ -111,6 +111,55 @@ class Database:
                 "UPDATE material SET name = ? WHERE id = ?", (name, material_id)
             )
 
+    def material_has_bookings(self, material_id):
+        """Check purchases and usage before editing a unit or deleting a material."""
+        return bool(self._connection.execute(
+            """
+            SELECT EXISTS(SELECT 1 FROM stock_entry WHERE material_id = ?)
+                OR EXISTS(SELECT 1 FROM stock_movement WHERE material_id = ?)
+            """,
+            (material_id, material_id)
+        ).fetchone()[0])
+
+    def set_material_description(self, material_id, description):
+        """Update the optional description independently of stock."""
+        self.get_material(material_id)
+        with self._connection:
+            self._connection.execute(
+                "UPDATE material SET description = ? WHERE id = ?",
+                (description, material_id)
+            )
+
+    def change_material_unit(self, material_id, unit):
+        """Change units only before any purchases or usage are recorded."""
+        material = self.get_material(material_id)
+        if unit not in ("piece", "meter", "m2"):
+            raise ValueError("Choose piece, meter or m2.")
+        if material.unit == unit:
+            return
+        if self.get_material_records(material.name, unit):
+            raise ValueError("A material with this name and unit already exists.")
+        with self._connection:
+            updated = self._connection.execute(
+                """
+                UPDATE material SET unit = ?
+                WHERE id = ?
+                  AND NOT EXISTS(SELECT 1 FROM stock_entry WHERE material_id = ?)
+                  AND NOT EXISTS(SELECT 1 FROM stock_movement WHERE material_id = ?)
+                """,
+                (unit, material_id, material_id, material_id)
+            )
+            if updated.rowcount == 0:
+                raise ValueError("The unit cannot be changed after a booking.")
+
+    def delete_material(self, material_id):
+        """Remove an empty material; foreign keys protect its bookings."""
+        self.get_material(material_id)
+        if self.material_has_bookings(material_id):
+            raise ValueError("This material still has bookings.")
+        with self._connection:
+            self._connection.execute("DELETE FROM material WHERE id = ?", (material_id,))
+
     def merge_materials(self, source_id, target_id):
         """Keep the target material and move the source's full history to it."""
         if source_id == target_id:
@@ -243,6 +292,54 @@ class Database:
             if cursor.rowcount == 0:
                 raise ValueError("This stock entry no longer exists.")
 
+    def undo_purchase(self, entry_id):
+        """Remove only the selected mistaken purchase."""
+        with self._connection:
+            deleted = self._connection.execute(
+                "DELETE FROM stock_entry WHERE id = ?", (entry_id,)
+            )
+            if deleted.rowcount == 0:
+                raise ValueError("This stock entry no longer exists.")
+
+    def get_standalone_usage(self, material_id):
+        """Return outflow entries with no project for the chosen material."""
+        return self._connection.execute(
+            """
+            SELECT id, registered_at, quantity
+            FROM stock_movement
+            WHERE material_id = ? AND project_id IS NULL
+            ORDER BY registered_at DESC, id DESC
+            """,
+            (material_id,)
+        ).fetchall()
+
+    def correct_standalone_usage(self, material_id, entry_id, quantity):
+        """Correct a loose booking without affecting any project's usage."""
+        self._validate_amounts(quantity)
+        with self._connection:
+            updated = self._connection.execute(
+                """
+                UPDATE stock_movement SET quantity = ?
+                WHERE id = ? AND material_id = ? AND project_id IS NULL
+                """,
+                (quantity, entry_id, material_id)
+            )
+            if updated.rowcount == 0:
+                raise ValueError("This entry is not standalone usage for this material.")
+
+    def undo_standalone_usage(self, material_id, entry_id):
+        """Remove one standalone outflow and return its quantity to stock."""
+        with self._connection:
+            deleted = self._connection.execute(
+                """
+                DELETE FROM stock_movement
+                WHERE id = ? AND material_id = ? AND project_id IS NULL
+                """,
+                (entry_id, material_id)
+            )
+            if deleted.rowcount == 0:
+                raise ValueError("This entry is not standalone usage for this material.")
+
     @staticmethod
     def _validate_amounts(quantity, price=None):
         if not math.isfinite(quantity) or quantity <= 0:
@@ -255,6 +352,58 @@ class Database:
         return self._connection.execute(
             "SELECT id, name FROM project ORDER BY name COLLATE NOCASE, id"
         ).fetchall()
+
+    def rename_project(self, project_id, name):
+        """Rename a project while retaining all of its bookings."""
+        name = name.strip()
+        if not name:
+            raise ValueError("Project name cannot be empty.")
+        if any(pid != project_id and existing.strip().casefold() == name.casefold()
+               for pid, existing in self.get_projects()):
+            raise ValueError("A project with that name already exists.")
+        with self._connection:
+            updated = self._connection.execute(
+                "UPDATE project SET name = ? WHERE id = ?", (name, project_id)
+            )
+            if updated.rowcount == 0:
+                raise ValueError("This project no longer exists.")
+
+    def get_project_description(self, project_id):
+        """Return the optional description of a project."""
+        row = self._connection.execute(
+            "SELECT description FROM project WHERE id = ?", (project_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("This project no longer exists.")
+        return row[0]
+
+    def set_project_description(self, project_id, description):
+        """Change only the optional project description."""
+        with self._connection:
+            updated = self._connection.execute(
+                "UPDATE project SET description = ? WHERE id = ?", (description, project_id)
+            )
+            if updated.rowcount == 0:
+                raise ValueError("This project no longer exists.")
+
+    def project_has_bookings(self, project_id):
+        """Check all ways a booking can refer to this project."""
+        return bool(self._connection.execute(
+            """
+            SELECT EXISTS(SELECT 1 FROM stock_movement WHERE project_id = ?)
+                OR EXISTS(SELECT 1 FROM stock_entry WHERE original_project_id = ?)
+            """,
+            (project_id, project_id)
+        ).fetchone()[0])
+
+    def delete_project(self, project_id):
+        """Remove an empty project without deleting stock or usage."""
+        if self.project_has_bookings(project_id):
+            raise ValueError("This project still has bookings.")
+        with self._connection:
+            deleted = self._connection.execute("DELETE FROM project WHERE id = ?", (project_id,))
+            if deleted.rowcount == 0:
+                raise ValueError("This project no longer exists.")
 
     def add_project(self, name):
         """Create a project before any material usage is recorded."""
