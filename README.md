@@ -13,16 +13,24 @@ The data stays in a local SQLite database. Project estimates use the current wei
 
 ## Setup
 
-Run these commands in Windows CMD from the project folder:
+Tested with Python 3.14.7. From Windows CMD, run:
 
 ```cmd
+git clone https://github.com/SanderHenderyckx/shelf-control.git
+cd shelf-control
 py -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-If you don't have a `settings.json` yet, run `copy settings.example.json settings.json`.
+Shelf Control requires a `settings.json` file. On a fresh clone, create it with:
 
-The database file is set in `settings.json`. A relative path starts next to `main.py`. To use the demo database with the example settings, put `shelf_control_demo.db` next to `main.py`. If the file is missing, the program starts with an empty database.
+```cmd
+copy settings.example.json settings.json
+```
+
+Keep your existing `settings.json` if you already have one. Its `database` setting names the file to open; a relative path starts next to `main.py`.
+
+To use the demo data, place `shelf_control_demo.db` next to `main.py`.
 
 ## Run
 
@@ -31,19 +39,6 @@ The database file is set in `settings.json`. A relative path starts next to `mai
 ```
 
 Use `B` to go back, `M` for the main menu where shown, and `Q` to quit. To use a navigation letter as a name, put it in double quotes, for example `"Q"`. Use a comma or dot for decimals, without thousands separators. Booking times are displayed in your computer's local time zone.
-
-## Example
-
-With the demo database provided separately, choose **Show stock report**:
-
-```text
-Material     In stock   Unit price
-MDF 18 mm        1 m2   10,00 / m2
-Screws      80 pieces   0,10 / piece
-Wood glue    0 pieces   6,00 / piece
-```
-
-Open **Wall shelf** under **Manage projects** to see an estimated material cost of 18,00.
 
 ## Tests
 

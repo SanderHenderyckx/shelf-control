@@ -54,11 +54,11 @@ def test_detailed_stock_report_follows_search_and_can_show_all(db, monkeypatch, 
     assert "Wheel:" not in returned.split("Type a material name", 1)[0]
     assert "Filter:" not in full_detail
     assert (
-        "Total: MDF 18 mm: 7 m2 | price: 9,25 per m2\n"
-        "  5 m2 | price: 10,00 per m2 | Description: From the workshop\n"
-        "  2 m2 | price: 8,00 per m2 | Description: Leftover panel\n"
+        "Total: MDF 18 mm: 7 m2 | price: \u20ac 9,25 per m2\n"
+        "  5 m2 | price: \u20ac 10,00 per m2 | Description: From the workshop\n"
+        "  2 m2 | price: \u20ac 8,00 per m2 | Description: Leftover panel\n"
     ) in detail
-    assert "Total: MDF 18 mm: 9 pieces | price: 2,00 per piece\n  9 pieces" in detail
+    assert "Total: MDF 18 mm: 9 pieces | price: \u20ac 2,00 per piece\n  9 pieces" in detail
     assert "Total: MDF 18 mm vochtwerend: 2 m2" in detail
     assert "Total: Wheel: 1 piece | price: Unknown\n  1 piece | price: Unknown" in full_detail
 
@@ -101,7 +101,7 @@ def test_project_usage_correction_and_undo(db, monkeypatch, capsys):
               "2", "1", "1", "2", "y", "b", "b", "q")
     output = capsys.readouterr().out
     assert "Warning: stock after this correction will be -12 pieces." in output
-    assert "Estimated material cost: 0,50" in output
+    assert "Estimated material cost: \u20ac 0,50" in output
     assert db.get_stock_report() == [("Schroeven", "piece", 88, 0.25)]
     assert db.get_project_usage(project)[0][-2:] == (2, recorded_at)
 
@@ -120,7 +120,8 @@ def test_export_offers_another_file_and_keeps_original(db, monkeypatch, tmp_path
     old.write_text("original", encoding="utf-8")
     new = tmp_path / "new report.csv"
 
-    play_menu(db, monkeypatch, "4", "", "n", str(new), "4", "", "", "n", "b", "q")
+    play_menu(db, monkeypatch, "4", "", "n", str(new.with_suffix(".xlsx")),
+              str(new.with_suffix("")), "4", "", "", "n", "b", "q")
 
     assert old.read_text(encoding="utf-8") == "original"
     assert "MDF;m2;2,0;10,00" in new.read_text(encoding="utf-8-sig")
@@ -132,6 +133,8 @@ def test_export_offers_another_file_and_keeps_original(db, monkeypatch, tmp_path
     assert "Includes all materials, regardless of any search filter." in output
     assert "Enter: save as stock_report.csv in this folder" in output
     assert "Choose a different file name or path." in output
+    assert "Use a .csv file name." in output
+    assert not new.with_suffix(".xlsx").exists()
     assert "B: back to the main menu" in output
 
 
@@ -190,7 +193,7 @@ def test_cancel_stock_entry_selection_keeps_material_search(db, monkeypatch, cap
     db.add_material("Wheel", "piece")
     play_menu(db, monkeypatch, "5", "mdf", "1", "1", "b", "b", "b", "q")
     output = capsys.readouterr().out
-    assert "Total price: 20,00" in output
+    assert "Total price: \u20ac 20,00" in output
     assert "B. Back to material selection" in output
     assert "Material results for: mdf" in output
     assert "Wheel" not in output
@@ -227,12 +230,16 @@ def test_windows_prompt_and_error_colors_respect_no_color(monkeypatch, capsys):
         patch.setattr("builtins.input", lambda prompt: prompt)
         assert cli.ask("Choose: ") == "\033[33mChoose: \033[0m"
         cli.show_error("Invalid choice.")
+        cli.heading("Stock report")
         windows.environ["NO_COLOR"] = ""
+        cli.heading("Confirm material usage")
         assert cli.ask("Choose: ") == "Choose: "
         windows.environ.clear()
         patch.setattr(cli, "enable_windows_colors", lambda: False)
         assert cli.ask("Choose: ") == "Choose: "
-    assert capsys.readouterr().out == "\033[31mInvalid choice.\033[0m\n"
+    assert capsys.readouterr().out == ("\033[31mInvalid choice.\033[0m\n"
+                                      "\n\033[1mStock report\033[0m\n"
+                                      "\nConfirm material usage\n")
 
 
 def test_rename_material_keeps_stock_and_project_usage(db, monkeypatch, capsys):
@@ -376,7 +383,7 @@ def test_main_menu_layout_and_stock_report_spacing(db, monkeypatch, capsys):
     lines = output.splitlines()
     heading, mdf, wheel = lines[lines.index("Stock report") + 2:][:3]
     assert "10,00" in mdf and "Unknown" in wheel
-    assert heading.index("Unit price") == mdf.index("10,00") == wheel.index("Unknown")
+    assert heading.index("Unit price") == mdf.index("\u20ac 10,00") == wheel.index("Unknown")
 
 
 def test_quit_from_price_discards_unfinished_stock_entry_and_keeps_saved_stock(db, monkeypatch, capsys):
@@ -411,12 +418,12 @@ def test_first_purchase_and_another_purchase_without_main_menu(db, monkeypatch, 
 
 def test_usage_confirms_after_accent_insensitive_search(db, monkeypatch, capsys):
     material = db.add_material_with_stock("Ge\u00efmpregneerd hout", "meter", None, 2, 8)
-    play_menu(db, monkeypatch, "3", "geimpregneerd", "1", "3", "", "", "n", "q")
+    play_menu(db, monkeypatch, "3", "geimpregneerd", "1", "3,5", "", "", "n", "q")
     output = capsys.readouterr().out
     assert "In stock: 2 meters" in output
-    assert "Project: None" in output
-    assert "Stock: 2 meters -> -1 meter" in output
-    assert "Estimated cost: 12,00" in output
+    assert "No project" in output and "No projects yet." in output
+    assert "Stock: 2 meters -> -1,5 meters" in output
+    assert "Estimated cost: \u20ac 14,00" in output
     assert "Enter y for yes or n for no." in output
     assert db.get_material_stock_summary(material.id) == (2, 4, 2)
 
@@ -465,3 +472,14 @@ def test_empty_records_can_be_edited_and_deleted_but_bookings_are_protected(db):
         db.undo_standalone_usage(material.id, db.get_project_usage(project)[0][0])
     assert db.get_material_stock_summary(material.id) == (3, 2, 4)
     assert db.get_project_cost(project)[1] == 2
+
+
+def test_only_empty_stock_skips_export(db, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    play_menu(db, monkeypatch, "4", "q")
+    assert "No materials to export yet." in capsys.readouterr().out
+    assert not list(tmp_path.iterdir())
+
+    db.add_material("MDF", "m2")
+    play_menu(db, monkeypatch, "4", "", "q")
+    assert "MDF;m2;0;" in (tmp_path / "stock_report.csv").read_text(encoding="utf-8-sig")
