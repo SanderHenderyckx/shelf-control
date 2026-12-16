@@ -36,6 +36,8 @@ def main():
     try:
         database = Database(connection)
         run(database)
+    except KeyboardInterrupt:
+        print("\nShelf Control closed.")
     finally:
         connection.close()
 

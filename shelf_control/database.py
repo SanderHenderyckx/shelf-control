@@ -98,6 +98,47 @@ class Database:
 
         return Material(*row)
 
+    def rename_material(self, material_id, name):
+        """Correct a material name without changing the material's identity."""
+        name = name.strip()
+        if not any(character.isalpha() for character in name):
+            raise ValueError("Material name must contain at least one letter.")
+        material = self.get_material(material_id)
+        with self._connection:
+            if any(record.id != material_id for record in self.get_material_records(name, material.unit)):
+                raise ValueError("A different material already has that name and unit.")
+            self._connection.execute(
+                "UPDATE material SET name = ? WHERE id = ?", (name, material_id)
+            )
+
+    def merge_materials(self, source_id, target_id):
+        """Keep the target material and move the source's full history to it."""
+        if source_id == target_id:
+            raise ValueError("Choose two different materials.")
+        with self._connection:
+            source = self.get_material(source_id)
+            target = self.get_material(target_id)
+            if source.unit != target.unit:
+                raise ValueError("Only materials with the same unit can be merged.")
+
+            self._connection.execute(
+                "UPDATE stock_entry SET material_id = ? WHERE material_id = ?",
+                (target_id, source_id)
+            )
+            self._connection.execute(
+                "UPDATE stock_movement SET material_id = ? WHERE material_id = ?",
+                (target_id, source_id)
+            )
+            if source.description and source.description != target.description:
+                description = " | ".join(
+                    value for value in (target.description, source.description) if value
+                )
+                self._connection.execute(
+                    "UPDATE material SET description = ? WHERE id = ?",
+                    (description, target_id)
+                )
+            self._connection.execute("DELETE FROM material WHERE id = ?", (source_id,))
+
     def get_materials(self):
         """Return all materials sorted by name."""
         cursor = self._connection.execute(
@@ -200,7 +241,7 @@ class Database:
                 (quantity, total_price, entry_id)
             )
             if cursor.rowcount == 0:
-                raise ValueError("This purchase no longer exists.")
+                raise ValueError("This stock entry no longer exists.")
 
     @staticmethod
     def _validate_amounts(quantity, price=None):
@@ -214,6 +255,16 @@ class Database:
         return self._connection.execute(
             "SELECT id, name FROM project ORDER BY name COLLATE NOCASE, id"
         ).fetchall()
+
+    def add_project(self, name):
+        """Create a project before any material usage is recorded."""
+        name = name.strip()
+        if not name:
+            raise ValueError("Project name cannot be empty.")
+        with self._connection:
+            return self._connection.execute(
+                "INSERT INTO project (name) VALUES (?)", (name,)
+            ).lastrowid
 
     def record_stock_out(self, material_id, quantity, project_id=None, project_name=None):
         """Deduct stock and optionally link it to a project."""
@@ -241,6 +292,47 @@ class Database:
                 (material_id, project_id, quantity, movement_type)
             )
 
+    def get_project_usage(self, project_id):
+        """Return the individual usage entries that belong to this project."""
+        return self._connection.execute(
+            """
+            SELECT s.id, s.material_id, m.name, m.unit, s.quantity, s.registered_at
+            FROM stock_movement AS s
+            JOIN material AS m ON m.id = s.material_id
+            WHERE s.project_id = ? AND s.movement_type = 'used'
+            ORDER BY s.registered_at DESC, s.id DESC
+            """,
+            (project_id,)
+        ).fetchall()
+
+    def correct_project_usage(self, project_id, entry_id, quantity):
+        """Change the quantity on one usage entry in this project."""
+        self._validate_amounts(quantity)
+        with self._connection:
+            cursor = self._connection.execute(
+                """
+                UPDATE stock_movement
+                SET quantity = ?
+                WHERE id = ? AND project_id = ? AND movement_type = 'used'
+                """,
+                (quantity, entry_id, project_id)
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("This usage entry no longer exists in this project.")
+
+    def undo_project_usage(self, project_id, entry_id):
+        """Remove one mistaken usage entry; stock and project cost recalculate."""
+        with self._connection:
+            cursor = self._connection.execute(
+                """
+                DELETE FROM stock_movement
+                WHERE id = ? AND project_id = ? AND movement_type = 'used'
+                """,
+                (entry_id, project_id)
+            )
+            if cursor.rowcount == 0:
+                raise ValueError("This usage entry no longer exists in this project.")
+
     def get_project_cost(self, project_id):
         """Return usage lines, known cost subtotal and number of unknown costs."""
         rows = self._connection.execute(
@@ -265,6 +357,19 @@ class Database:
         )
         unknown_count = sum(price is None for _, _, _, price in rows)
         return rows, subtotal, unknown_count
+
+    def get_material_records(self, name, unit):
+        """Return the records behind a grouped stock-report line."""
+        rows = self._connection.execute(
+            """
+            SELECT id, name, unit, description
+            FROM material
+            WHERE TRIM(name) COLLATE NOCASE = ? AND unit = ?
+            ORDER BY id
+            """,
+            (name, unit)
+        ).fetchall()
+        return [Material(*row) for row in rows]
 
     def get_stock_report(self):
         """Return remaining stock and weighted purchase prices per name and unit."""
