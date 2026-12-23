@@ -1,9 +1,10 @@
-# -*- coding: utf-8 -*-
+"""Export the Shelf Control stock report as a CSV file."""
 
 import csv
 
 def export_stock_report(rows, filename):
     """Write semicolon-separated stock data with Belgian decimal commas."""
+    # utf-8-sig adds a marker at the start of the CSV so Excel recognises UTF-8
     with open(filename, 'w', newline='', encoding='utf-8-sig') as file:
         writer = csv.writer(file, delimiter=';')
         writer.writerow(['material', 'unit', 'quantity', 'weighted_unit_price'])

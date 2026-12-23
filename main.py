@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
-
-"""Start Shelf Control."""
+"""Load settings, open the database and start the Shelf Control menu."""
 
 import json
 import sqlite3
@@ -23,7 +21,7 @@ def load_settings():
     except FileNotFoundError:
         print("Create settings.json from settings.example.json first.")
         sys.exit(1)
-    except (json.JSONDecodeError, UnicodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError):
         print("settings.json contains invalid JSON text.")
         sys.exit(1)
     except OSError:
@@ -31,6 +29,7 @@ def load_settings():
         sys.exit(1)
 
     filename = settings.get("database") if isinstance(settings, dict) else None
+    # Check the type first so strip() is only called on a string
     if not isinstance(filename, str) or not filename.strip():
         print('Set "database" in settings.json to a database file name or path.')
         sys.exit(1)
@@ -41,6 +40,8 @@ def main():
     """Open the database, run the menu and close the connection."""
     settings = load_settings()
     path = HERE / settings["database"]
+
+    # A null character in the path raises ValueError before SQLite opens the file.
     try:
         connection = sqlite3.connect(path)
     except (sqlite3.Error, ValueError):
@@ -48,6 +49,7 @@ def main():
         sys.exit(1)
 
     try:
+        # The file is open, but it might not be a valid SQLite database
         try:
             database = Database(connection)
         except sqlite3.Error:

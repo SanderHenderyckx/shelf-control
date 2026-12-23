@@ -27,28 +27,30 @@ class QuitRequested(Exception):
 
 def ask(prompt):
     answer = input(format_prompt(prompt))
-    if answer.strip().casefold() == "q":
-        raise QuitRequested
+    if answer.strip().lower() == "q":
+        raise QuitRequested()
     return answer
 
 
 def read_name(prompt):
     """Read text, allowing an exact navigation key when quoted."""
     answer = ask(prompt).strip()
-    if answer.casefold() == "b":
+    if answer.lower() == "b":
         return None
-    if len(answer) == 3 and answer[0] == answer[-1] == '"' and answer[1].casefold() in "bq":
+    if len(answer) == 3 and answer[0] == answer[-1] == '"' and answer[1].lower() in "bq":
         return answer[1]
     return answer
 
 
 def search_key(text):
     """Match accented and unaccented spellings without renaming records."""
-    return "".join(char for char in normalize("NFD", text.casefold()) if not combining(char))
+    # NFD separates letters from their accents; combining() identifies the accent marks to remove.
+    return "".join(char for char in normalize("NFD", text.lower()) if not combining(char))
 
 
 def quantity_text(quantity):
     """Show fractional quantities with a decimal comma."""
+    # :g displays 2.0 as 2 and 2.5 as 2.5, without unnecessary decimal zeros.
     return f"{quantity:g}".replace(".", ",")
 
 
@@ -67,6 +69,7 @@ class MaterialDraft:
 
     name: str
     unit: str
+    # The description can be a string or None when no description is given.
     description: str | None
 
 
@@ -99,6 +102,7 @@ def read_new_material(database, suggested_name="", back_to="search"):
         if name_input is None:
             return None
         name = name_input or suggested_name
+        # isalpha() checks whether a character is a letter.
         if any(character.isalpha() for character in name):
             break
         show_error("Enter a material name with at least one letter.")
@@ -110,7 +114,7 @@ def read_new_material(database, suggested_name="", back_to="search"):
         return None
     existing = [
         material for material in database.get_materials()
-        if material.name.strip().casefold() == name.casefold() and material.unit == unit
+        if material.name.strip().lower() == name.lower() and material.unit == unit
     ]
     if existing:
         print("A material with this name and unit already exists.")
@@ -118,7 +122,7 @@ def read_new_material(database, suggested_name="", back_to="search"):
             print(f"  {number}. {material_label(database, material, show_details=True)}")
         print("  B. Back to search")
         while True:
-            answer = ask("Enter an existing material number (B to go back): ").strip().casefold()
+            answer = ask("Enter an existing material number (B to go back): ").strip().lower()
             if answer == "b":
                 return None
             try:
@@ -175,17 +179,17 @@ def choose_material(database, allow_new=True, back_to="the main menu", initial_s
             continue
         counts = {}
         for material in matches:
-            key = (material.name.strip().casefold(), material.unit)
+            key = (material.name.strip().lower(), material.unit)
             counts[key] = counts.get(key, 0) + 1
         for number, material in enumerate(matches, start=1):
-            key = (material.name.strip().casefold(), material.unit)
+            key = (material.name.strip().lower(), material.unit)
             label = material_label(database, material, show_details=counts[key] > 1,
                                    show_stock=show_stock)
             print(f"  {number}. {label}")
         print("  B. Back to search")
 
         while True:
-            answer = ask("Enter a material number (B to search again): ").strip().casefold()
+            answer = ask("Enter a material number (B to search again): ").strip().lower()
             if answer == "b":
                 break
             if answer == "0" and allow_new:
@@ -204,7 +208,8 @@ def choose_material(database, allow_new=True, back_to="the main menu", initial_s
             show_error("Enter a number from the list, or B to search again.")
 
 
-
+# Unique objects let menu functions signal which navigation action was chosen.
+# In numeric input, None can mean an unknown price rather than cancellation.
 CANCELLED = object()
 BACK_TO_PROJECTS = object()
 MAIN_MENU = object()
@@ -221,17 +226,18 @@ def read_number(prompt, minimum, allow_equal=False, default=CANCELLED, allow_unk
     """Retry a numeric input without asking for the other fields again."""
     while True:
         answer = ask(prompt).strip()
-        if answer.casefold() == "b":
+        if answer.lower() == "b":
             return CANCELLED
         if not answer and default is not CANCELLED:
             return default
-        if allow_unknown and answer.casefold() == "u":
+        if allow_unknown and answer.lower() == "u":
             return None
         try:
             value = parse_number(answer)
         except ValueError:
             show_error("Enter a number with a comma or dot for decimals, without thousands separators.")
             continue
+        # Reject infinity and NaN before accepting numeric input.
         if math.isfinite(value) and (value > minimum or (allow_equal and value == minimum)):
             return value
         limit = "zero or more" if allow_equal else "greater than zero"
@@ -241,7 +247,7 @@ def read_number(prompt, minimum, allow_equal=False, default=CANCELLED, allow_unk
 def choose_number(prompt, count, allow_empty=False, allow_zero=False, allow_main=False):
     """Read a numbered choice and the shortcuts shown in that menu."""
     while True:
-        answer = ask(prompt).strip().casefold()
+        answer = ask(prompt).strip().lower()
         if answer == "b":
             return CANCELLED
         if allow_main and answer == "m":
@@ -264,7 +270,7 @@ def choose_number(prompt, count, allow_empty=False, allow_zero=False, allow_main
 
 def confirm(question):
     while True:
-        answer = ask(f"{question} (y/n): ").strip().casefold()
+        answer = ask(f"{question} (y/n): ").strip().lower()
         if answer in ("y", "yes"):
             return True
         if answer in ("n", "no"):
@@ -273,12 +279,13 @@ def confirm(question):
 
 
 def price_text(price):
-    return "Unknown" if price is None else f"\u20ac {price:.2f}".replace(".", ",")
+    return "Unknown" if price is None else f"€ {price:.2f}".replace(".", ",")
 
 
 def format_local_time(timestamp):
     """Display SQLite's UTC timestamp in the computer's local time zone."""
     moment = datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S")
+    # SQLite stores the time in UTC. Mark it as UTC before converting to local time.
     utc_moment = moment.replace(tzinfo=timezone.utc)
     return utc_moment.astimezone().strftime("%d/%m/%Y %H:%M")
 
@@ -418,10 +425,16 @@ def correct_standalone_usage(database, material):
     if selected is CANCELLED:
         return
     entry_id, _, old_quantity = entries[selected - 1]
+    # Pass functions to the shared menu; they run only when the user chooses an action.
+    def update(new_quantity):
+        database.correct_standalone_usage(material.id, entry_id, new_quantity)
+
+    def undo():
+        database.undo_standalone_usage(material.id, entry_id)
+
     correct_movement(
         database, material.id, material.name, material.unit, old_quantity,
-        lambda new_quantity: database.correct_standalone_usage(material.id, entry_id, new_quantity),
-        lambda: database.undo_standalone_usage(material.id, entry_id)
+        update, undo
     )
 
 
@@ -518,10 +531,12 @@ def choose_project(database, for_usage=False, allow_new=False):
                 show_error("Project name cannot be empty.")
                 continue
             for project_id, existing_name in projects:
-                if existing_name.strip().casefold() == name.casefold():
+                if existing_name.strip().lower() == name.lower():
                     if confirm(f'Project "{existing_name}" already exists. Open it?'):
                         return project_id, existing_name
                     break
+            # A for-loop's else block runs only if the loop ends without a break.
+            # This means no project with the entered name was found.
             else:
                 return None, name
     return projects[selection - 1]
@@ -558,7 +573,7 @@ def use_stock(database):
 def save_usage(database, usage, project_id, project_name):
     material, quantity, unit_price, remaining = usage
     after = remaining - quantity
-    if math.isclose(quantity, remaining, rel_tol=1e-12):
+    if abs(quantity - remaining) < 1e-7:
         after = 0
     cost = None if unit_price is None else quantity * unit_price
     heading("Confirm material usage", blank=True)
@@ -658,10 +673,15 @@ def correct_usage(database, project_id):
         return
 
     entry_id, material_id, name, unit, old_quantity, _ = entries[selected - 1]
+    def update(new_quantity):
+        database.correct_project_usage(project_id, entry_id, new_quantity)
+
+    def undo():
+        database.undo_project_usage(project_id, entry_id)
+
     correct_movement(
         database, material_id, name, unit, old_quantity,
-        lambda new_quantity: database.correct_project_usage(project_id, entry_id, new_quantity),
-        lambda: database.undo_project_usage(project_id, entry_id)
+        update, undo
     )
 
 
@@ -752,7 +772,7 @@ def show_stock_report(database):
             print()
         if not rows:
             print("No materials yet. Use Add stock from the main menu.")
-            while ask("\nPress B to return to the main menu: ").strip().casefold() != "b":
+            while ask("\nPress B to return to the main menu: ").strip().lower() != "b":
                 show_error("Enter B to return to the main menu.")
             return
         if matches:
@@ -765,7 +785,7 @@ def show_stock_report(database):
         print("  S: search by material name")
         print("  B: back to the main menu")
         while True:
-            choice = ask("Choose: ").strip().casefold()
+            choice = ask("Choose: ").strip().lower()
             if choice == "b":
                 return
             if choice == "d":
@@ -812,7 +832,7 @@ def show_detailed_stock_report(database, rows, search):
     print("  B: back to the stock report")
     print("  M: main menu")
     while True:
-        choice = ask("Choose: ").strip().casefold()
+        choice = ask("Choose: ").strip().lower()
         if choice in ("s", "b", "m"):
             return choice
         show_error("Enter S to search, B to go back, or M for the main menu.")
@@ -834,7 +854,7 @@ def export_report(database):
             print("  Choose a different file name or path.")
         print("  B: back to the main menu")
         answer = ask("Save as: ").strip()
-        if answer.casefold() == "b":
+        if answer.lower() == "b":
             print("\nExport cancelled.")
             return
         name = answer.strip('"') if answer else default_name
@@ -842,18 +862,24 @@ def export_report(database):
             show_error("Enter a file name or path, or B to cancel.")
             continue
         try:
+            # expanduser() replaces ~ with the user's home folder.
+            # absolute() gives the full path, like os.path.abspath().
             filename = Path(name).expanduser().absolute()
+            # Path.is_dir() is the pathlib equivalent of os.path.isdir().
             if filename.is_dir() or name.endswith(("/", "\\")):
                 show_error("Enter a file name, not just a folder.")
                 continue
+            # suffix returns the file extension (e.g. .csv).
+            # with_name() changes the filename while keeping the original folder.
             if not filename.suffix:
                 filename = filename.with_name(filename.name + ".csv")
-            elif filename.suffix.casefold() != ".csv":
+            elif filename.suffix.lower() != ".csv":
                 show_error("Use a .csv file name.")
                 continue
             if filename.is_dir():
                 show_error("Enter a file name, not just a folder.")
                 continue
+            # Path.exists() is the pathlib equivalent of os.path.exists().
             if filename.exists():
                 print(f"\nReport already exists: {filename}")
                 if not confirm("Overwrite it?"):
@@ -877,6 +903,7 @@ def run(database):
     """Run the menu and handle the quit key from any input prompt."""
     try:
         run_menu(database)
+    # Handle the quit command and end-of-input (EOF) without a traceback.
     except (QuitRequested, EOFError):
         print("\nShelf Control closed.")
 
@@ -896,7 +923,7 @@ def run_menu(database):
         print("  Q: quit from any screen")
         print()
 
-        choice = ask("Choose: ").strip().casefold()
+        choice = ask("Choose: ").strip().lower()
 
         if choice == "1":
             show_stock_report(database)
@@ -965,7 +992,7 @@ def add_stock(database):
         print(f"\nAdded {amount_text(quantity, material.unit)} of {material.name}.")
         print("\n  1. Add more stock\n  M. Main menu")
         while True:
-            choice = ask("Choose: ").strip().casefold()
+            choice = ask("Choose: ").strip().lower()
             if choice == "m":
                 return
             if choice == "1":

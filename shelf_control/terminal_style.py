@@ -3,6 +3,8 @@
 This module only formats text; the application also works in plain text.
 """
 
+# Generated with ChatGPT Dot. I tested the terminal output but did not review the source code.
+
 import atexit
 import os
 import sys

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS stock_entry (
     material_id INTEGER NOT NULL REFERENCES material(id),
     quantity REAL NOT NULL CHECK (quantity > 0),
     total_price REAL CHECK (total_price >= 0),
+    -- SQLite automatically records the booking time in UTC.
     registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -36,9 +37,9 @@ CREATE TABLE IF NOT EXISTS stock_movement (
     movement_type TEXT NOT NULL
         CHECK (movement_type IN ('used', 'discarded')),
     registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- Usage must be linked to a project.
     CHECK (movement_type != 'used' OR project_id IS NOT NULL)
 );
-
 """
 
 class Database:
@@ -88,6 +89,7 @@ class Database:
     def rename_material(self, material_id, name):
         """Correct a material name without changing the material's identity."""
         name = name.strip()
+        # isalpha() checks whether a character is a letter.
         if not any(character.isalpha() for character in name):
             raise ValueError("Material name must contain at least one letter.")
         material = self.get_material(material_id)
@@ -100,13 +102,13 @@ class Database:
 
     def material_has_bookings(self, material_id):
         """Check purchases and usage before editing a unit or deleting a material."""
-        return bool(self._connection.execute(
+        return self._connection.execute(
             """
             SELECT EXISTS(SELECT 1 FROM stock_entry WHERE material_id = ?)
                 OR EXISTS(SELECT 1 FROM stock_movement WHERE material_id = ?)
             """,
             (material_id, material_id)
-        ).fetchone()[0])
+        ).fetchone()[0] == 1
 
     def set_material_description(self, material_id, description):
         """Update the optional description independently of stock."""
@@ -327,8 +329,8 @@ class Database:
             if deleted.rowcount == 0:
                 raise ValueError("This entry is not standalone usage for this material.")
 
-    @staticmethod
-    def _validate_amounts(quantity, price=None):
+    def _validate_amounts(self, quantity, price=None):
+        # Reject infinity and NaN as invalid amounts.
         if not math.isfinite(quantity) or quantity <= 0:
             raise ValueError("Quantity must be a finite number greater than zero.")
         if price is not None and (not math.isfinite(price) or price < 0):
@@ -337,6 +339,7 @@ class Database:
     def get_projects(self):
         """Return the project ids and names for the terminal picker."""
         return self._connection.execute(
+            # COLLATE NOCASE sorts names without distinguishing ASCII uppercase and lowercase letters.
             "SELECT id, name FROM project ORDER BY name COLLATE NOCASE, id"
         ).fetchall()
 
@@ -345,7 +348,7 @@ class Database:
         name = name.strip()
         if not name:
             raise ValueError("Project name cannot be empty.")
-        if any(pid != project_id and existing.strip().casefold() == name.casefold()
+        if any(pid != project_id and existing.strip().lower() == name.lower()
                for pid, existing in self.get_projects()):
             raise ValueError("A project with that name already exists.")
         with self._connection:
@@ -489,6 +492,7 @@ class Database:
         subtotal = sum(
             quantity * price for _, _, quantity, price in rows if price is not None
         )
+        # Count usage entries without a known price (True = 1, False = 0).
         unknown_count = sum(price is None for _, _, _, price in rows)
         return rows, subtotal, unknown_count
 
@@ -521,9 +525,11 @@ class Database:
                 FROM stock_movement
                 GROUP BY material_id
             )
+            -- Choose one display name for each group of matching material names.
             SELECT MIN(TRIM(m.name)) AS material_name,
                    m.unit,
                    SUM(COALESCE(p.quantity, 0) - COALESCE(o.quantity, 0)) AS quantity,
+                   -- Return no average price when the priced quantity is zero.
                    SUM(p.total_price) / NULLIF(SUM(p.priced_quantity), 0)
                        AS weighted_unit_price
             FROM material AS m
