@@ -9,6 +9,6 @@ def export_stock_report(rows, filename):
         writer = csv.writer(file, delimiter=';')
         writer.writerow(['material', 'unit', 'quantity', 'weighted_unit_price'])
         for name, unit, quantity, average_price in rows:
-            quantity_text = str(quantity).replace('.', ',')
+            quantity_text = str(round(quantity, 3)).replace('.', ',')
             price = '' if average_price is None else f'{average_price:.2f}'.replace('.', ',')
             writer.writerow([name, unit, quantity_text, price])

@@ -49,9 +49,10 @@ def search_key(text):
 
 
 def quantity_text(quantity):
-    """Show fractional quantities with a decimal comma."""
-    # :g displays 2.0 as 2 and 2.5 as 2.5, without unnecessary decimal zeros.
-    return f"{quantity:g}".replace(".", ",")
+    quantity = round(quantity, 3)
+    if quantity == int(quantity):
+        quantity = int(quantity)
+    return str(quantity).replace('.', ',')
 
 
 def amount_text(quantity, unit):

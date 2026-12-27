@@ -11,6 +11,35 @@ A Python course project to track materials for DIY projects. I often use materia
 
 The data stays in a local SQLite database. Project estimates use the current weighted purchase price. The project total is rounded after adding up the costs. Stock with no known purchase price still counts towards the quantity, but not towards that average.
 
+## AI transparency
+
+I used ChatGPT during the development of this project. To make its contribution transparent, I distinguish three levels of AI assistance:
+
+1. **Self-written with AI assistance:** I wrote the code, with AI providing explanations, feedback or local corrections.
+2. **Collaboratively developed:** AI contributed substantial parts of the implementation, which I worked on, reviewed and adapted.
+3. **Primarily AI-generated:** AI wrote most of the implementation based on my requirements.
+
+### Application code
+
+| File | Level | Contribution |
+| --- | --- | --- |
+| `main.py` | 1 | AI assisted with review and corrections. |
+| `models.py` | 1 | AI assisted with review and corrections. |
+| `reports.py` | 1 | AI assisted with review and corrections. |
+| `database.py` | 2 | Developed together with AI, including database queries. I reviewed the code line by line, adapted it and tested it. |
+| `cli.py` | 2 | Developed together with AI, including menu logic. I reviewed the code line by line, adapted it and tested it. |
+| `terminal_style.py` | 3 | AI implemented the terminal styling based on my preferences. I tested its behaviour as a user. |
+
+### Tests
+
+| File | Level | Contribution |
+| --- | --- | --- |
+| `tests/test_core.py` | 1 | AI assisted with review and corrections. |
+| `tests/test_database.py` | 3 | Tests primarily written by AI. |
+| `tests/test_cli.py` | 3 | Tests primarily written by AI. |
+
+This README was also drafted with AI assistance.
+
 ## Setup
 
 Tested with Python 3.14.7. From Windows CMD, run:
@@ -46,4 +75,6 @@ Use `B` to go back, `M` for the main menu where shown, and `Q` to quit. To use a
 .venv\Scripts\python.exe -m pytest
 ```
 
-Database and CSV tests are in `tests/test_database.py`; additional terminal tests are in `tests/test_cli.py`. They use separate databases and export files. Don't include your local settings, database or generated CSV files when committing.
+My four core tests are in `tests/test_core.py` and cover materials, stock calculations, material usage and CSV export. Additional database and CSV tests are in `tests/test_database.py`; terminal tests are in `tests/test_cli.py`.
+
+All 45 tests pass. They use separate databases and export files. Don't include your local settings, database or generated CSV files when committing.
